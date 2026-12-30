@@ -3,87 +3,9 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { E, fingerprint, crew, inside, mayday, quiet, playWatched } = require('./helpers.js');
-const baseline = require('./fixtures/ranch-baseline.json');
-const POLICIES = ['coordinated', 'independent'];
+const { E, crew, inside, mayday, quiet } = require('./helpers.js');
 const LAYOUTS = Object.keys(E.LAYOUTS);
 const R = E.RULES;
-
-// ---------------------------------------------------------------- determinism
-for (const layout of LAYOUTS) {
-  test(layout + ': the same seed gives an identical game', () => {
-    for (const policy of POLICIES) for (const seed of [1, 7, 42, 137, 499]) {
-      const a = E.autoPlay(E.newGame({ seed, layout }), policy);
-      const b = E.autoPlay(E.newGame({ seed, layout }), policy);
-      assert.deepEqual(a, b, policy + ' seed ' + seed);
-    }
-  });
-
-  test(layout + ': saving and loading mid-game changes nothing', () => {
-    for (const policy of POLICIES) for (const seed of [3, 42, 200]) {
-      const s = E.newGame({ seed, layout });
-      for (let i = 0; i < 4 && !s.over; i++) { E.autoTurn(s, policy); E.endTurn(s); }
-      const loaded = JSON.parse(JSON.stringify(s));
-      assert.deepEqual(loaded, s, 'the state must be plain JSON');
-      assert.deepEqual(E.autoPlay(loaded, policy), E.autoPlay(s, policy), policy + ' seed ' + seed);
-    }
-  });
-
-  test(layout + ': every game ends, 200 seeds and both policies', () => {
-    for (const policy of POLICIES) for (let seed = 1; seed <= 200; seed++) {
-      const s = E.autoPlay(E.newGame({ seed, layout }), policy);
-      assert.ok(s.over && E.OUTCOMES[s.over.outcome], policy + ' seed ' + seed + ' is unfinished');
-    }
-  });
-
-  test(layout + ': no crew is ever offered a move into a burning area', () => {
-    let moves = 0;
-    const check = s => s.crews.forEach(c => E.legalActions(s, c.id).filter(a => a.type === 'move').forEach(a => {
-      const copy = JSON.parse(JSON.stringify(s));
-      assert.ok(E.act(copy, c.id, a), 'a legal move must work');
-      const to = crew(copy, c.id);
-      assert.notEqual(s.hazard[to.y][to.x], 2, 'seed ' + s.seed + ' turn ' + s.turn + ' ' + c.id + ' ' + a.dir);
-      moves++;
-    }));
-    for (const policy of POLICIES) for (let seed = 1; seed <= 15; seed++) playWatched(E.newGame({ seed, layout }), policy, check);
-    assert.ok(moves > 1000, 'the check has to see real moves, saw ' + moves);
-  });
-
-  test(layout + ': coordinated play never has crews inside with no RIC outside', () => {
-    let turns = 0;
-    for (let seed = 1; seed <= 500; seed++) {
-      playWatched(E.newGame({ seed, layout }), 'coordinated', (s, when) => {
-        if (s.over || mayday(s)) return;
-        const others = s.crews.some(c => !c.out && inside(s, c));
-        const ric = s.crews.some(c => c.role === 'ric' && !c.out && !c.down && !inside(s, c));
-        if (others) turns++;
-        assert.ok(!others || ric, 'seed ' + seed + ' turn ' + s.turn + ' after ' + when);
-      });
-    }
-    assert.ok(turns > 2000, 'the check has to see crews inside, saw ' + turns);
-  });
-}
-
-// ---------------------------------------------------------------- ranch baseline
-for (const policy of POLICIES) {
-  test('ranch: ' + policy + ' results for seeds 1 to 500 match the recorded baseline', () => {
-    assert.equal(baseline[policy].length, 500);
-    baseline[policy].forEach((want, i) => {
-      assert.equal(fingerprint(E.autoPlay(E.newGame({ seed: baseline.firstSeed + i }), policy)), want, 'seed ' + (baseline.firstSeed + i));
-    });
-  });
-}
-test('ranch: benchmark totals match the published table', () => {
-  const pub = {
-    coordinated: { controlled: 498, lodd: 2, rescued: 757, victims: 827, avgTurns: 12.9 },
-    independent: { controlled: 497, lodd: 2, rescued: 772, victims: 827, avgTurns: 10.4 },
-  };
-  for (const policy of POLICIES) {
-    const r = E.runBenchmark({ games: 500, policy, seed: 1 });
-    assert.deepEqual({ controlled: r.outcomes.controlled, lodd: r.outcomes.lodd, rescued: r.rescued, victims: r.victims, avgTurns: r.avgTurns }, pub[policy]);
-    assert.equal(r.unfinished, 0);
-  }
-});
 
 // ---------------------------------------------------------------- rules
 test('a closed door burns through after exactly RULES.doorBurnThrough turns of fire', () => {
@@ -241,7 +163,7 @@ test('the ranch is the default building, and an unknown one is an error', () => 
 test('saves from another version, or damaged saves, are not resumed', () => {
   const s = E.newGame({ seed: 1, layout: 'twostory' });
   assert.equal(E.canResume(JSON.parse(JSON.stringify(s))), true);
-  const old = JSON.parse(JSON.stringify(s)); old.version = 2; delete old.layout;
+  const old = JSON.parse(JSON.stringify(s)); old.version = 3; delete old.second;
   [null, {}, 'x', old, Object.assign({}, s, { layout: 'castle' }), Object.assign({}, s, { layout: 'ranch' }), Object.assign({}, s, { hazard: null })]
     .forEach(bad => assert.equal(E.canResume(bad), false));
 });
@@ -348,36 +270,178 @@ test('Auto IC: a crew without the air to carry a victim out goes for a fresh bot
   assert.equal(setUp(8).carrying, null);
 });
 
-// ---------------------------------------------------------------- known issues
-// These describe how the rules could work, not how they work today. They are
-// waiting for a decision, so they are skipped. Don't change the rules to pass them.
-test('KNOWN ISSUE: the game says so when a player leaves no RIC outside', {
-  skip: 'Rule decision pending (review F1): two in, two out is an Auto IC policy, and a player can break it without any warning',
-}, () => {
+// ---------------------------------------------------------------- hose reach
+test('Auto IC: Engine 1 at full stretch backs up along its line to search a room it passed', () => {
+  const s = quiet({ layout: 'mobile' }), e1 = crew(s, 'E1');
+  Object.values(s.edges).forEach(e => {
+    if (e.kind === 'door' && !e.exterior) e.open = true;
+    if (e.kind === 'window') e.kind = 'wall';
+  });
+  Object.assign(E.edgeAt(s, 5, 1, 5, 0), { kind: 'window', broken: true });
+  e1.x = 3; e1.y = 1; e1.lineFrom = { x: 5, y: 0 };                // 11 areas in: no hose left
+  s.crews.filter(c => c !== e1).forEach(c => { c.out = true; });
+  s.searched.forEach(row => row.fill(true)); s.searched[3][4] = false;   // the hall bath
+  E.autoTurn(s, 'independent');
+  assert.notDeepEqual([e1.x, e1.y], [3, 1]);
+});
+
+// ---------------------------------------------------------------- water and Engine 1
+// Engine 1 in smoke in the den with fire on three sides.
+function exposed(seed) {
+  const s = quiet({ seed }), e1 = crew(s, 'E1');
+  e1.x = 2; e1.y = 5; e1.lineFrom = { x: 0, y: 5 };
+  s.hazard[5][2] = 1;
+  [[1, 5], [2, 4], [2, 6]].forEach(([x, y]) => { s.hazard[y][x] = 2; });
+  return s;
+}
+test('a charged line does not protect Engine 1 every single time', () => {
+  let driven = 0;
+  for (let seed = 1; seed <= 100; seed++) {
+    const s = exposed(seed), e1 = crew(s, 'E1');
+    E.firePhase(s, false);
+    if (e1.down || e1.x !== 2 || e1.y !== 5 || s.hazard[5][2] === 2) driven++;
+  }
+  assert.ok(driven > 0);
+});
+test('water protects only the area it was put on, and only for RULES.waterHolds fire phases', () => {
+  let other = 0, later = 0;
+  for (let seed = 1; seed <= 200; seed++) {
+    const s = exposed(seed);
+    s.hazard[4][1] = 1;                            // another smoky area next to fire, no water on it
+    assert.ok(E.act(s, 'E1', { type: 'water', dir: 'here' }));
+    s.hazard[5][2] = 1;                            // smoke rolls straight back in
+    assert.equal(s.wet[5][2], R.waterHolds);
+    for (let i = 0; i < R.waterHolds; i++) {
+      E.firePhase(s, false);
+      assert.equal(s.hazard[5][2], 1, 'held, seed ' + seed);
+      assert.equal(crew(s, 'E1').down, false);
+      if (s.hazard[4][1] === 2) other++;
+      s.rooms.D.rollover = false;
+    }
+    assert.equal(s.wet[5][2], 0);
+    E.firePhase(s, false);
+    if (s.hazard[5][2] === 2) later++;
+  }
+  assert.ok(other > 0, 'the area without water can ignite');
+  assert.ok(later > 0, 'the protection runs out');
+});
+test('a flashover takes an area with water on it, and Engine 1 with it, unless the room was cooled', () => {
+  const s = rolloverInDen(), e1 = crew(s, 'E1');
+  s.hazard[5][2] = 1;
+  assert.ok(E.act(s, 'E1', { type: 'water', dir: 'here' }));   // clears smoke, which is not gas cooling
+  E.firePhase(s, false);
+  assert.equal(s.rooms.D.flashed, true);
+  assert.equal(e1.down, true);
+});
+
+// ---------------------------------------------------------------- all clear
+function searchedQuiet(layout) {
+  const s = quiet({ layout });
+  E.LAYOUTS[layout].interior.forEach(([x, y]) => { s.searched[y][x] = true; s.second[y][x] = true; });
+  return s;
+}
+test('all clear needs the primary, the secondary, everyone accounted for and no mayday', () => {
+  const ready = change => {
+    const s = searchedQuiet('ranch');
+    s.hazard[1][1] = 2; s.searched[1][1] = s.second[1][1] = false;   // on fire, so it can't be searched
+    if (change) change(s);
+    return E.canDeclareAllClear(s);
+  };
+  assert.equal(ready(), true);
+  assert.equal(ready(s => { s.searched[4][4] = false; }), false);
+  assert.equal(ready(s => { s.second[4][4] = false; }), false);
+  assert.equal(ready(s => { s.hazard[1][1] = 1; }), false, 'fire knocked down: now it has to be searched');
+  assert.equal(ready(s => { s.victims.push({ id: 'V1', x: 4, y: 4, state: 'found', ten: 7 }); }), false);
+  assert.equal(ready(s => { s.victims.push({ id: 'V1', x: 4, y: 4, state: 'lost', ten: 0 }); }), true);
+  assert.equal(ready(s => { crew(s, 'L1').down = true; }), false);
+});
+test('the all clear is logged once, with its minute, and does not end the game by itself', () => {
+  const s = searchedQuiet('ranch');
+  s.hazard[1][1] = 2;
+  for (let i = 0; i < 2; i++) { E.act(s, 'L1', { type: 'move', dir: 'E' }); E.endTurn(s); s.hazard.forEach(r => r.fill(0)); s.hazard[1][1] = 2; }
+  assert.equal(s.stats.allClear, 1);
+  assert.equal(s.over, null);
+  assert.equal(s.events.filter(e => /^ALL CLEAR/.test(e.text)).length, 1);
+  assert.match(s.events.find(e => /^ALL CLEAR/.test(e.text)).text, /still burning/);
+});
+test('the secondary search comes after the primary, costs RULES.secondaryCost and covers the room', () => {
+  const s = quiet(), l1 = crew(s, 'L1');
+  l1.x = 1; l1.y = 5; s.searched[5][1] = true; s.hazard[1][1] = 2;
+  const offer = () => E.legalActions(s, 'L1').find(a => a.type === 'secondary');
+  assert.equal(offer(), undefined);
+  E.LAYOUTS.ranch.roomCells.D.forEach(([x, y]) => { s.searched[y][x] = true; });
+  assert.equal(offer().cost, R.secondaryCost);
+  assert.ok(E.act(s, 'L1', offer()));
+  assert.equal(E.counts(s).secondary, 6);
+  assert.equal(offer(), undefined);
+});
+
+// ---------------------------------------------------------------- two in, two out
+test('the game says so when a player leaves no RIC outside', () => {
   const s = quiet();
   s.crews.forEach((c, i) => { c.x = 1 + i; c.y = 3; });
   s.events = [];
   E.endTurn(s);
   assert.ok(s.events.some(e => /RIC|two out/i.test(e.text)));
+  assert.deepEqual(s.stats.twoOut, [1]);
 });
-test('KNOWN ISSUE: the all-clear ending can be reached while the fire still burns', {
-  skip: 'Rule decision pending (review F2): search needs every area, and a burning area cannot be searched, so all_clear never happens on the ranch',
-}, () => {
-  let n = 0;
-  for (const policy of POLICIES) n += E.runBenchmark({ games: 500, policy, seed: 1 }).outcomes.all_clear;
-  assert.ok(n > 0);
+// Puts a crew just outside the open front door (1,0), and the others on the lawn.
+function atTheDoor(id) {
+  const s = quiet();
+  E.edgeAt(s, 1, 0, 1, 1).open = true;
+  s.crews.forEach(c => { c.x = 5; c.y = 0; });
+  crew(s, id).x = 1;
+  return s;
+}
+const goIn = (s, id) => E.act(s, id, { type: 'move', dir: 'S' });
+test('two in, two out: going in with the RIC outside is fine; sending the RIC in is a violation, not a block', () => {
+  const ok = atTheDoor('L1');
+  assert.ok(goIn(ok, 'L1')); E.endTurn(ok);
+  assert.deepEqual(ok.stats.twoOut, []);
+  assert.ok(E.afterAction(ok).lines.includes('Two in, two out: kept.'));
+
+  const s = atTheDoor('E2');
+  assert.ok(goIn(s, 'E2'), 'the player is not stopped');
+  assert.equal(inside(s, crew(s, 'E2')), true);
+  assert.deepEqual(s.stats.twoOut, [1]);
+  assert.equal(s.events[s.events.length - 1].type, 'violation');
+  E.endTurn(s);
+  assert.deepEqual(s.stats.twoOut, [1], 'once a minute');
+  E.endTurn(s);
+  assert.deepEqual(s.stats.twoOut, [1, 2], 'and every minute it goes on');
+  const r = E.afterAction(s);
+  assert.ok(r.lines.some(t => /VIOLATION.*minutes 1, 2/.test(t)));
+  assert.ok(r.lessons.some(l => l.topic === 'Two in, two out'));
+  assert.equal(r.score.total, 100 - 2 * E.SCORE.twoOut);
 });
-test('KNOWN ISSUE: a charged line does not protect Engine 1 every single time', {
-  skip: 'Rule decision pending (review F4): Engine 1 with a line always holds its area against fire',
-}, () => {
-  let driven = 0;
-  for (let seed = 1; seed <= 100; seed++) {
-    const s = quiet({ seed }), e1 = crew(s, 'E1');
-    e1.x = 2; e1.y = 5; e1.lineFrom = { x: 0, y: 5 };
-    s.hazard[5][2] = 1;
-    [[1, 5], [2, 4], [2, 6]].forEach(([x, y]) => { s.hazard[y][x] = 2; });
-    E.firePhase(s, false);
-    if (e1.down || e1.x !== 2 || e1.y !== 5 || s.hazard[5][2] === 2) driven++;
-  }
-  assert.ok(driven > 0);
+test('two in, two out: in a mayday the RIC may go in, but another crew may not follow it', () => {
+  const s = atTheDoor('E2'), l1 = crew(s, 'L1'), e1 = crew(s, 'E1');
+  l1.x = 4; l1.y = 3; l1.down = true;
+  assert.ok(goIn(s, 'E2')); E.endTurn(s);
+  assert.deepEqual(s.stats.twoOut, []);
+  e1.x = 1; e1.y = 0; crew(s, 'E2').y = 3;
+  assert.ok(goIn(s, 'E1'));
+  assert.deepEqual(s.stats.twoOut, [2]);
+});
+test('two in, two out: anyone may answer a mayday when no RIC is left to send', () => {
+  const s = atTheDoor('E1'), e2 = crew(s, 'E2');
+  e2.x = 4; e2.y = 3; e2.down = true;
+  assert.ok(goIn(s, 'E1'));
+  assert.deepEqual(s.stats.twoOut, []);
+});
+test('Auto IC: takes over from a player who left no RIC outside, and pulls the crews out', () => {
+  const s = quiet();
+  s.crews.forEach((c, i) => { c.x = 1 + i; c.y = 3; });
+  for (let i = 0; i < 4; i++) { E.autoTurn(s, 'coordinated'); E.endTurn(s); }
+  assert.equal(E.twoOutBroken(s), false);
+});
+test('the score is 100 less the listed points, and never below 0', () => {
+  const s = quiet();
+  assert.deepEqual(E.score(s), { total: 100, off: [] });
+  s.stats.lost = 2; s.stats.maydays = 1;
+  const r = E.score(s);
+  assert.equal(r.total, 100 - 2 * E.SCORE.victim - E.SCORE.mayday);
+  assert.equal(r.off.length, 2);
+  s.stats.twoOut = Array.from({ length: 30 }, (_, i) => i + 1);
+  assert.equal(E.score(s).total, 0);
 });

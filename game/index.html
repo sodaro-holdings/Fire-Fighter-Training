@@ -20,6 +20,7 @@
   </div>
   <p class="ff-muted">A training game for structure-fire decisions. <a href="https://sodaro.com/ps/fire/">About the project</a> · <a href="https://github.com/sodaro-holdings/Fire-Fighter-Training" target="_blank" rel="noopener noreferrer">Source on GitHub</a></p>
 </div>
+<div class="ff-warn" id="ff-warn" hidden><p><strong>&#9888; Two in, two out.</strong> <span id="ff-warn-text"></span></p><button class="ff-btn" id="ff-warn-close" type="button">Got it</button></div>
 <div class="ff-grid">
   <section class="ff-panel" aria-label="Fireground map">
     <div class="ff-mapbox">
@@ -28,7 +29,7 @@
     </div>
     <div class="ff-legend" id="ff-legend" aria-hidden="true">
       <span><i style="background:#ff5a3c"></i>Engine 1: attack line</span><span><i style="background:#ffd23c"></i>Ladder 1: search</span><span><i style="background:#4ea3ff"></i>Engine 2: RIC until minute 8, then search</span><span><i style="background:#4ea3ff"></i>Engine 3: second alarm, RIC from minute 8</span>
-      <span><i style="background:#ff7a14"></i>Fire</span><span><i style="background:#8c8c8c"></i>Smoke</span><span><i style="background:#a0703c"></i>Closed door</span><span><i style="background:#c0392b"></i>Locked door</span><span><i style="background:#8cc8ff"></i>Window</span><span><i style="border:2px solid #ffaa00"></i>Rollover warning</span><span><i style="background:transparent;border-left:2px solid #78dc8c;border-top:2px solid #78dc8c"></i>Searched</span><span class="ff-only-stairs"><i style="background:repeating-linear-gradient(#9aa3ad 0 2px, transparent 2px 4px)"></i>Stairs</span>
+      <span><i style="background:#ff7a14"></i>Fire</span><span><i style="background:#8c8c8c"></i>Smoke</span><span><i style="background:#a0703c"></i>Closed door</span><span><i style="background:#c0392b"></i>Locked door</span><span><i style="background:#8cc8ff"></i>Window</span><span><i style="border:2px solid #ffaa00"></i>Rollover warning</span><span><i style="background:transparent;border-left:2px solid #78dc8c;border-top:2px solid #78dc8c"></i>Searched</span><span><i style="background:transparent;border-right:2px solid #78dc8c;border-bottom:2px solid #78dc8c"></i>Secondary search done</span><span><i style="border:2px solid #5ab4ff"></i>Water holding this minute</span><span class="ff-only-stairs"><i style="background:repeating-linear-gradient(#9aa3ad 0 2px, transparent 2px 4px)"></i>Stairs</span>
     </div>
     <div class="ff-stats">
       <div class="ff-stat"><span>Minute</span><b id="ff-turn">1</b></div>
@@ -52,7 +53,7 @@
       <div class="ff-row" style="margin-top:10px">
         <button class="ff-btn primary" id="ff-end" type="button">End turn (E)</button>
         <button class="ff-btn" id="ff-auto" type="button" title="The built-in incident commander plays the rest of this turn">Auto IC this turn</button>
-        <button class="ff-btn" id="ff-allclear" type="button" title="Search complete and nobody inside: go defensive">Declare all clear</button>
+        <button class="ff-btn" id="ff-allclear" type="button" title="Primary and secondary searches complete, everyone accounted for: go defensive">Declare all clear</button>
       </div>
     </section>
     <section class="ff-panel" aria-labelledby="ff-h-log">
@@ -116,6 +117,9 @@
       <div><dt>Doors</dt><dd>If the crew can't move that way, the same arrow works the door there. The move pad arrow then says &ldquo;Door&rdquo;.</dd></div>
       <div class="ff-only-stairs"><dt>Stairs</dt><dd>Move to the space marked UP or DOWN, then use the stairs button on the move pad, tap the other end of the stairs, or press <kbd>U</kbd>. Upstairs windows let air in, but crews can't use them.</dd></div>
       <div><dt>Water, search, rescue</dt><dd>Use the action buttons for the selected crew. Each one shows its cost in action points (AP).</dd></div>
+      <div><dt>Water</dt><dd>Water keeps an area from catching fire until the turn ends (blue outline). Engine 1 is only safe from fire in its own area if it puts water there, and a flashover still takes the whole room.</dd></div>
+      <div><dt>All clear</dt><dd>Search every area, then do the secondary search of each room. Areas on fire don't hold it up. You can then declare all clear and go defensive, even with fire showing.</dd></div>
+      <div><dt>Two in, two out</dt><dd>Keep the RIC outside while crews are inside. The game warns you and takes points off, but it won't stop you.</dd></div>
       <div><dt>End turn</dt><dd>The End turn button, or key <kbd>E</kbd>. One turn is about one minute.</dd></div>
       <div><dt>This help</dt><dd>The ? button or the <kbd>?</kbd> key. Close it with <kbd>Esc</kbd> or the Close button.</dd></div>
     </dl>

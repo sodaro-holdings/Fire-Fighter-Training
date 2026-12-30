@@ -19,13 +19,14 @@
     search: { color: '#ffd23c', label: 'Primary search' },
     ric: { color: '#4ea3ff', label: 'RIC (rapid intervention)' },
   };
-  const SAVE_KEY = 'fireground-save-v3';          // bump with SAVE_VERSION in engine.js
-  const OLD_SAVES = ['fireground-save-v2'];
+  const SAVE_KEY = 'fireground-save-v4';          // bump with SAVE_VERSION in engine.js
+  const OLD_SAVES = ['fireground-save-v2', 'fireground-save-v3'];
   let s, selected = 'E1', shownEnd = false, frame = 0;
   let L = null;                                   // the building being played
   let view = null;                                // where each floor sits on the canvas, in cells
   let raf = 0, timer = 0, tokenScale = 1, scale = 1;   // drawing (scale: screen pixels per drawing unit)
   let locateId = null, locateUntil = 0;           // crew being pointed out on the map
+  let dismissed = 0;                              // minute the two-in, two-out warning was last closed
   let announced = 0;                              // events already read out
 
   // ------------------------------------------------------------ setup
@@ -33,7 +34,7 @@
   // Show a game: a new one, or one loaded from this browser.
   function play(game, resumed) {
     s = game; L = E.layoutOf(s);
-    selected = 'E1'; shownEnd = false; locateId = null;
+    selected = 'E1'; shownEnd = false; locateId = null; dismissed = 0;
     announced = resumed ? Math.max(0, s.events.length - 1) : 0;
     $('ff-seed').value = s.seed;
     $('ff-layout').value = s.layout; fillOrigins();
@@ -127,6 +128,10 @@
         ctx.strokeStyle = 'rgba(120,220,140,.55)'; ctx.lineWidth = 2;
         ctx.beginPath(); ctx.moveTo(px + 20, py + 8); ctx.lineTo(px + 8, py + 8); ctx.lineTo(px + 8, py + 20); ctx.stroke();
       }
+      if (s.second[y][x]) {
+        ctx.strokeStyle = 'rgba(120,220,140,.55)'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(px + CELL - 20, py + CELL - 8); ctx.lineTo(px + CELL - 8, py + CELL - 8); ctx.lineTo(px + CELL - 8, py + CELL - 20); ctx.stroke();
+      }
       const h = s.hazard[y][x];
       if (h === 1) { ctx.fillStyle = 'rgba(150,150,150,.55)'; ctx.fillRect(...cellRect(x, y)); }
       if (h === 2) {
@@ -135,6 +140,8 @@
         ctx.fillRect(...cellRect(x, y));
         ctx.fillStyle = 'rgba(255,220,120,.85)'; ctx.font = '22px system-ui, sans-serif'; ctx.textAlign = 'center';
         ctx.fillText('🔥', px + CELL / 2, py + CELL / 2 + 8);
+      } else if (s.wet[y][x]) {                   // water is holding this area for the rest of the minute
+        ctx.strokeStyle = '#5ab4ff'; ctx.lineWidth = 3; ctx.strokeRect(px + 6, py + 6, CELL - 12, CELL - 12);
       }
     });
     L.stairs.forEach(([x1, y1, x2, y2]) => { drawStairs(x1, y1, 'UP'); drawStairs(x2, y2, 'DOWN'); });
@@ -352,10 +359,25 @@
       return;
     }
     acts.forEach((a, i) => {
-      const b = el('button', 'ff-act ff-act-' + a.type, a.label + (a.cost ? '  ·  ' + a.cost + ' AP' : ''));
+      const risky = leavesNoRic(c, a);
+      const b = el('button', 'ff-act ff-act-' + a.type + (risky ? ' ff-act-risky' : ''), a.label + (a.cost ? '  ·  ' + a.cost + ' AP' : '') + (risky ? '  ·  ⚠ no RIC outside' : ''));
       b.type = 'button'; b.dataset.act = i; box.appendChild(b);
     });
     box._acts = acts;
+  }
+
+  // Would this move take the crew inside with no RIC left outside?
+  function leavesNoRic(c, a) {
+    if (a.type !== 'move' || E.interior(s, c.x, c.y)) return false;
+    const n = E.near(s, c.x, c.y).find(q => q.k === a.dir);
+    return E.interior(s, n.x, n.y) && E.breaksTwoOut(s, c);
+  }
+  // The warning stays up while the rule is broken. Closing it hides it for the rest of the minute. It never blocks play.
+  function renderWarning() {
+    const list = s.stats.twoOut, last = list[list.length - 1];
+    const show = !s.over && list.length > 0 && dismissed !== s.turn && (last === s.turn || E.twoOutBroken(s));
+    $('ff-warn').hidden = !show;
+    if (show) $('ff-warn-text').textContent = 'No RIC is outside while crews are inside. Violation recorded, minute ' + last + ' (' + list.length + ' so far, ' + E.SCORE.twoOut + ' points each). Bring the RIC back out, or pull everyone out.';
   }
 
   // What an arrow does: move if the crew can, otherwise work the door on that side.
@@ -377,7 +399,7 @@
       const a = stepAction(b.dataset.dir);
       // aria-disabled, not disabled: a disabled button would drop keyboard focus.
       b.setAttribute('aria-disabled', a ? 'false' : 'true');
-      b.setAttribute('aria-label', DIR_NAME[b.dataset.dir] + ': ' + (a ? a.label + ', ' + a.cost + ' AP' : 'not available'));
+      b.setAttribute('aria-label', DIR_NAME[b.dataset.dir] + ': ' + (a ? a.label + ', ' + a.cost + ' AP' + (leavesNoRic(c, a) ? ', warning: no RIC outside' : '') : 'not available'));
       if (b.id === 'ff-pad-stairs') { b.querySelector('small').textContent = flight === 'DOWN' ? 'Down' : flight ? 'Up' : 'Stairs'; return; }
       b.querySelector('small').textContent = a && a.type === 'door' ? 'Door' : '';
     });
@@ -393,7 +415,7 @@
     $('ff-fire').textContent = k.fire;
     $('ff-smoke').textContent = k.smoke;
     $('ff-search').textContent = k.search.done + ' / ' + k.search.total;
-    $('ff-vic').textContent = k.victims.rescued + ' out · ' + (k.victims.found + k.victims.carried) + ' found inside · ' + k.victims.lost + ' lost';
+    $('ff-vic').textContent = k.victims.rescued + ' out · ' + (k.victims.found + k.victims.carried) + ' found inside · ' + k.victims.lost + ' lost · Secondary search ' + k.secondary + ' / ' + k.search.total;
     $('ff-reported').textContent = s.reported;
     const bar = $('ff-damage'); bar.style.width = k.damagePct + '%'; bar.className = k.damagePct >= 60 ? 'warn' : '';
     $('ff-damage-t').textContent = k.damagePct + '%';
@@ -417,7 +439,7 @@
 
   function update() {
     closeChooser(false);
-    renderCrews(); renderActions(); renderPad(); renderStatus(); renderLog();
+    renderCrews(); renderActions(); renderPad(); renderStatus(); renderWarning(); renderLog();
     requestDraw();
     if (s.over && !shownEnd) { shownEnd = true; showReview(); }
     try { localStorage.setItem(SAVE_KEY, JSON.stringify(s)); } catch (e) { /* storage off */ }
@@ -451,6 +473,8 @@
     const r = E.afterAction(s);
     const box = $('ff-review-body'); box.textContent = '';
     box.appendChild(el('h3', s.over && s.over.success ? 'ff-good' : 'ff-bad', s.over ? s.over.label : 'Incident running'));
+    box.appendChild(el('p', 'ff-score', 'Score: ' + r.score.total + ' of 100'));
+    if (r.score.off.length) { const off = el('ul', 'ff-off'); r.score.off.forEach(o => off.appendChild(el('li', '', o.text + ': −' + o.points))); box.appendChild(off); }
     const ul = el('ul'); r.lines.forEach(t => ul.appendChild(el('li', '', t))); box.appendChild(ul);
     box.appendChild(el('h4', '', 'Lessons'));
     const ol = el('ul', 'ff-lessons');
@@ -458,6 +482,7 @@
     box.appendChild(ol);
     box.appendChild(el('p', 'ff-muted', 'This is a training game, not official guidance. Check every lesson with your instructor and your department\'s SOGs.'));
     openDialog($('ff-review'), $('ff-review-close'));
+    box.parentNode.scrollTop = 0;                 // the focused button is at the bottom; start at the outcome
   }
   function closeReview() { closeDialog($('ff-review')); }
 
@@ -579,6 +604,7 @@
     $('ff-pad-toggle').setAttribute('aria-pressed', on);
   });
   $('ff-auto').addEventListener('click', () => { E.autoTurn(s, 'coordinated'); update(); });
+  $('ff-warn-close').addEventListener('click', () => { dismissed = s.turn; renderWarning(); canvas.focus({ preventScroll: true }); });
   $('ff-allclear').addEventListener('click', () => { if (E.declareAllClear(s)) update(); });
   $('ff-new').addEventListener('click', () => start(opts()));
   $('ff-random').addEventListener('click', () => { $('ff-seed').value = ''; start(opts()); });
@@ -588,11 +614,11 @@
   $('ff-export').addEventListener('click', () => {
     // A compact brief for an AI incident commander or after-action reviewer.
     const brief = {
-      game: 'Fireground beta', incident: shareText(), seed: s.seed, turn: s.turn, over: s.over, counts: E.counts(s), rules: E.rulesFor(s),
+      game: 'Fireground beta', incident: shareText(), seed: s.seed, turn: s.turn, over: s.over, counts: E.counts(s), score: E.score(s), twoOutViolations: s.stats.twoOut, allClear: s.stats.allClear, rules: E.rulesFor(s),
       building: { id: L.id, name: L.name, map: L.map, rooms: L.rooms, floors: L.floors, stairs: L.stairs },
       crews: s.crews.map(c => ({ id: c.id, role: c.role, x: c.x, y: c.y, ap: c.ap, air: c.air, lowAir: c.lowAir, down: c.down, out: c.out, carrying: c.carrying, actions: E.legalActions(s, c.id) })),
       knownVictims: s.victims.filter(v => v.state !== 'hidden').map(v => ({ id: v.id, x: v.x, y: v.y, state: v.state })),
-      hazard: s.hazard, searched: s.searched, events: s.events.slice(-20),
+      hazard: s.hazard, searched: s.searched, secondarySearched: s.second, events: s.events.slice(-20),
     };
     const txt = JSON.stringify(brief, null, 1);
     const out = $('ff-export-out'); out.hidden = false; out.value = txt; out.select();

@@ -5,7 +5,7 @@ Based in **Pearl River County, Mississippi**.
 
 **▶ Play it:** [Fireground beta](https://sodaro-holdings.github.io/Fire-Fighter-Training/game/) (also at [sodaro.com/ps/fire/play/](https://sodaro.com/ps/fire/play/)). Project page: [sodaro.com/ps/fire/](https://sodaro.com/ps/fire/).
 
-Pick a building (ranch home, mobile home or two-story home), then run three crews at the fire: Engine 1 on the attack line, Ladder 1 on primary search and Engine 2 as the rapid intervention crew (RIC). At minute 8 the second alarm brings Engine 3, which takes over as RIC so Engine 2 can join the search. You practise fire attack, search, door control, reading rollover, ventilation, air management and maydays. When it ends, you get an after-action review. It runs in any browser, with no install and no account.
+Pick a building (ranch home, mobile home or two-story home), then run three crews at the fire: Engine 1 on the attack line, Ladder 1 on primary search and Engine 2 as the rapid intervention crew (RIC). At minute 8 the second alarm brings Engine 3, which takes over as RIC so Engine 2 can join the search. You practise fire attack, search, door control, reading rollover, ventilation, air management and maydays. When it ends, you get an after-action review with a score. It runs in any browser, with no install and no account.
 
 ## Reference project
 
@@ -40,8 +40,23 @@ The upstream review found four bugs in the reference simulation. Fireground is w
 | Smoke never becomes fire | Smoke next to fire ignites. The chance grows with every open window or door to the outside. |
 | Fire lands outside the building | Only the areas inside the building can burn. |
 | Random games never end | Every game ends: under control, all clear, collapse, firefighter lost, or a 60-minute time limit. |
-| No ending when nobody is left to rescue | **All clear**: once the search is complete and nobody is inside, you can go defensive. |
-| Crews chase the same target | The coordinated Auto IC assigns rooms and victims, and the RIC stays outside until a mayday. The second alarm adds a searcher without leaving the scene without a RIC. |
+| No ending when nobody is left to rescue | **All clear**: once the primary and secondary searches are complete and everyone is accounted for, you can go defensive, even with fire showing. |
+| Crews chase the same target | The coordinated Auto IC assigns rooms and victims, and the RIC stays outside until a mayday. The second alarm adds a searcher and keeps a RIC outside. If a player sends everyone in, the game warns them and records a two in, two out violation. |
+
+## Benchmark
+
+The built-in Auto IC plays 500 incidents (seeds 1 to 500) on each building with each strategy. Measured December 30, 2026, with `node tools/benchmark.js 500 --layout all`:
+
+| Building | Strategy | Fire under control | Firefighters lost | Occupants rescued | Average minutes |
+|---|---|---|---|---|---|
+| Ranch home | Coordinated | 497 of 500 | 2 | 755 of 827 (91%) | 13.0 |
+| Ranch home | Independent | 498 of 500 | 2 | 770 of 827 (93%) | 10.4 |
+| Mobile home | Coordinated | 472 of 500 | 5 | 636 of 753 (84%) | 18.4 |
+| Mobile home | Independent | 466 of 500 | 4 | 670 of 753 (89%) | 15.0 |
+| Two-story home | Coordinated | 500 of 500 | 0 | 697 of 827 (84%) | 19.3 |
+| Two-story home | Independent | 500 of 500 | 0 | 754 of 827 (91%) | 16.1 |
+
+Coordinated keeps a RIC outside whenever crews are inside. Independent sends every crew in, so it's faster and rescues more occupants, but it breaks two in, two out. More detail is in [`docs/game-rules.md`](docs/game-rules.md#benchmark-december-30-2026-after-the-rule-fixes).
 
 ## Help improve the game
 

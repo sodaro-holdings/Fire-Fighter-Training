@@ -70,6 +70,15 @@
 .ff-note a { color:#ffb199; }
 
 .ff-field { display:inline-flex; align-items:center; gap:8px; }
+.ff-warn { position:fixed; top:8px; left:8px; right:8px; z-index:20; display:flex; gap:12px; align-items:center; justify-content:space-between; max-width:720px; margin:0 auto; padding:8px 12px; background:#5c1410; color:#fff; border:2px solid #ffc04d; border-radius:10px; box-shadow:0 6px 20px rgba(0,0,0,.6); }
+.ff-warn[hidden] { display:none; }
+.ff-warn p { margin:0; font-size:14px; line-height:1.35; }
+.ff-warn .ff-btn { flex:0 0 auto; }
+.ff-act-risky { border-color:#ffc04d; color:#ffd98a; }
+.ff-act-secondary { border-color:#3f8f55; }
+.ff-ev-violation { color:#ffc04d; font-weight:600; }
+.ff-score { font-size:18px; font-weight:700; margin:0 0 4px; }
+.ff-review-box .ff-off { margin-bottom:10px; color:#ffb199; }
 /* Shown only in a building with stairs */
 .ff-game:not(.has-stairs) .ff-only-stairs { display:none; }
 .ff-share { margin:4px 0; padding:6px 8px; background:#11151a; border:1px solid var(--ff-line); border-radius:8px; font-size:13px; overflow-wrap:anywhere; user-select:all; -webkit-user-select:all; }

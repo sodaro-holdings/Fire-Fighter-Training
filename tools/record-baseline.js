@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Writes the ranch fingerprints that engine.test.js checks. Run it ONLY after an
+// Writes the ranch fingerprints that ranch.test.js checks. Run it ONLY after an
 // approved rule change, and update every published benchmark number at the same time.
 // Usage: node tools/record-baseline.js
 'use strict';

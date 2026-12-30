@@ -26,5 +26,6 @@ for (const id of layout === 'all' ? known : [layout]) {
     for (const [k, v] of Object.entries(r.outcomes)) console.log(`  ${E.OUTCOMES[k].label.padEnd(50)} ${v}`);
     console.log(`  Occupants rescued ${r.rescued} of ${r.victims} (${pct(r.rescued)}), lost ${r.lost}`);
     console.log(`  Maydays ${r.maydays}, average ${r.avgTurns} minutes, unfinished ${r.unfinished}`);
+    console.log(`  Two in, two out: ${r.twoOut} minutes with crews inside and no RIC outside`);
   }
 }

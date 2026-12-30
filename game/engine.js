@@ -38,6 +38,8 @@
     igniteBase: 0.16,      // chance each turn that smoke next to fire ignites...
     ignitePerVent: 0.07,   // ...plus this for every opening to the outside...
     igniteMax: 0.45,       // ...up to this
+    waterHolds: 1,         // fire phases an area can't ignite after water is put on it: 1 = this minute only (a flashover still takes it)
+    secondaryCost: 2,      // actions for the secondary search of one room
     // Stairs (game assumptions). Heat and smoke rise, so up is fast and down is slow.
     stairCost: 2,          // actions to climb or come down one flight
     stairSmokeUp: 0.9,     // chance each turn that smoke or fire below puts smoke at the top of the stairs
@@ -245,15 +247,18 @@
   }
   Object.keys(LAYOUTS).forEach(id => prepare(id, LAYOUTS[id]));
 
-  const SAVE_VERSION = 3;   // bump this, and SAVE_KEY in ui.js, whenever the state changes shape
+  const SAVE_VERSION = 4;   // bump this, and SAVE_KEY in ui.js, whenever the state changes shape
 
   const OUTCOMES = {
     controlled: { label: 'Fire under control', success: true },
-    all_clear: { label: 'All clear: search complete, defensive operations', success: true },
+    all_clear: { label: 'All clear: searches complete, defensive operations', success: true },
     collapse: { label: 'Collapse: the building was lost', success: false },
     lodd: { label: 'Firefighter lost', success: false },
     extended: { label: 'Extended operations: time limit reached', success: false },
   };
+
+  // Points off a score of 100 in the after-action review (game assumptions).
+  const SCORE = { twoOut: 10, firefighter: 40, mayday: 10, victim: 10, collapse: 20, extended: 20, noSearch: 10, lowAir: 5 };
 
   // ---------------------------------------------------------------- helpers
   function rand(s) {
@@ -348,6 +353,16 @@
     return { done: done, total: layoutOf(s).total };
   }
   function searchDone(s) { const p = searchProgress(s); return p.done === p.total; }
+  // For the all clear, an area on fire counts as done: nobody can search it, and nobody in it is
+  // alive. If the fire there is knocked down later, the area has to be searched after all.
+  function doneExceptFire(s, g) { return layoutOf(s).interior.every(([x, y]) => g[y][x] || s.hazard[y][x] === 2); }
+  function searchesDone(s) { return doneExceptFire(s, s.searched) && doneExceptFire(s, s.second); }
+  function accountedFor(s) { return s.victims.every(v => v.state === 'rescued' || v.state === 'lost'); }
+  // Areas of this room that still need the secondary search. The primary has to come first.
+  function secondaryLeft(s, code) {
+    const open = roomCells(s, code).filter(([x, y]) => s.hazard[y][x] !== 2);
+    return open.every(([x, y]) => s.searched[y][x]) ? open.filter(([x, y]) => !s.second[y][x]) : [];
+  }
   function victimsInside(s) { return s.victims.filter(v => v.state === 'found' || v.state === 'carried').length; }
   function anyDown(s) { return s.crews.some(c => c.down); }
   function nearFire(s, x, y) {
@@ -364,6 +379,7 @@
     s.victims.forEach(x => { v[x.state]++; });
     return {
       fire: countHaz(s, 2), smoke: countHaz(s, 1), search: searchProgress(s),
+      secondary: layoutOf(s).interior.filter(([x, y]) => s.second[y][x]).length,
       damage: s.damage, damagePct: Math.min(100, Math.round(100 * s.damage / rulesFor(s).collapseAt)), victims: v,
     };
   }
@@ -388,10 +404,10 @@
     const s = {
       version: SAVE_VERSION, layout: layout, setup: { origin: null, occupants: 'random' }, seed: seed, rng: seed, turn: 0, over: null,
       secondAlarm: { at: L.allRules.secondAlarmAt, arrived: null, handover: null },
-      hazard: grid(L, 0), burn: grid(L, 0), searched: grid(L, false),
+      hazard: grid(L, 0), burn: grid(L, 0), searched: grid(L, false), second: grid(L, false), wet: grid(L, 0),
       victims: [], crews: [], rooms: {}, claims: {}, damage: 0, events: [], structWarned: false,
       stats: {
-        firstWater: null, searchDone: null, found: 0, rescued: 0, lost: 0, maydays: 0, maydaysResolved: 0,
+        firstWater: null, searchDone: null, allClear: null, twoOut: [], found: 0, rescued: 0, lost: 0, maydays: 0, maydaysResolved: 0,
         lowAir: 0, doorControl: 0, flashovers: 0, burnThrough: 0, retreats: 0,
       },
     };
@@ -475,6 +491,7 @@
 
     // Growth. Only interior cells can burn, and smoke next to fire can ignite.
     const R = rulesFor(s);
+    const held = {};                       // areas that would have caught fire without water on them
     const pIgnite = Math.min(R.igniteMax, R.igniteBase + R.ignitePerVent * countVents(s));
     for (const [x, y] of layoutOf(s).interior) {
       const h = hz[y][x];
@@ -488,7 +505,7 @@
         const ignite = n.rise > 0 ? pIgnite * R.stairIgniteUp : n.rise < 0 ? pIgnite * R.stairIgniteDown : pIgnite;
         if (h === 2) {
           if (hz[ny][nx] === 0 && rand(s) < smoke(R.smokeSpread)) next[ny][nx] = Math.max(next[ny][nx], 1);
-          else if (hz[ny][nx] === 1 && rand(s) < ignite) next[ny][nx] = 2;
+          else if (hz[ny][nx] === 1 && rand(s) < ignite) { if (s.wet[ny][nx]) held[nx + ',' + ny] = true; else next[ny][nx] = 2; }
         } else if (hz[ny][nx] === 0 && rand(s) < smoke(R.smokeDrift)) {
           next[ny][nx] = Math.max(next[ny][nx], 1);
         }
@@ -499,11 +516,9 @@
     if (!pre) {
       for (const c of s.crews) {
         if (c.out || c.down || !interior(s, c.x, c.y)) continue;
+        if (c.role === 'attack' && held[c.x + ',' + c.y]) log(s, 'fire', 'Water on its own area kept the fire off ' + c.name + '.');
         if (next[c.y][c.x] !== 2 || hz[c.y][c.x] === 2) continue;
-        if (c.role === 'attack' && c.lineFrom && !c.carrying) {
-          next[c.y][c.x] = 1;
-          log(s, 'fire', c.name + ' held the fire back with the line.');
-        } else if (c.prev && canPass(edgeAt(s, c.x, c.y, c.prev.x, c.prev.y)) &&
+        if (c.prev && canPass(edgeAt(s, c.x, c.y, c.prev.x, c.prev.y)) &&
                    (!interior(s, c.prev.x, c.prev.y) || next[c.prev.y][c.prev.x] !== 2)) {
           c.x = c.prev.x; c.y = c.prev.y; c.prev = null; s.stats.retreats++;
           log(s, 'fire', 'Heat drove ' + c.name + ' back.');
@@ -537,6 +552,7 @@
       if (!pre) s.crews.forEach(c => { if (!c.out && !c.down && room(s, c.x, c.y) === code) down(s, c, 'was caught in the flashover'); });
     }
     s.hazard = next;
+    layoutOf(s).interior.forEach(([x, y]) => { s.wet[y][x] = next[y][x] === 2 ? 0 : Math.max(0, s.wet[y][x] - 1); });
 
     // Victims
     for (const v of s.victims) {
@@ -577,19 +593,45 @@
       end(s, 'collapse', inside ? '(' + inside + ' crew inside)' : '');
       return;
     }
+    if (s.stats.allClear === null && allClearReady(s)) {
+      const left = countHaz(s, 2);
+      s.stats.allClear = s.turn;
+      log(s, 'search', 'ALL CLEAR: primary and secondary searches complete, everyone accounted for.' +
+        (left ? ' The fire is not out: ' + left + (left === 1 ? ' area is' : ' areas are') + ' still burning.' : ''));
+    }
     if (countHaz(s, 2) === 0 && searchDone(s) && victimsInside(s) === 0 && !anyDown(s)) { end(s, 'controlled'); return; }
     if (s.turn > rulesFor(s).turnLimit) end(s, 'extended');
   }
 
-  function canDeclareAllClear(s) { return !s.over && searchDone(s) && victimsInside(s) === 0 && !anyDown(s); }
+  // A search milestone, not fire control: it can come while the fire still burns.
+  function allClearReady(s) { return searchesDone(s) && accountedFor(s) && !anyDown(s); }
+  function canDeclareAllClear(s) { return !s.over && allClearReady(s); }
   function declareAllClear(s) {
     if (!canDeclareAllClear(s)) return false;
     end(s, countHaz(s, 2) === 0 ? 'controlled' : 'all_clear');
     return true;
   }
 
+  // Two in, two out: while anyone is inside, a RIC stands by outside.
+  function ricOutside(s, except) { return s.crews.some(c => c !== except && c.role === 'ric' && !c.down && !c.out && !interior(s, c.x, c.y)); }
+  // Would this crew going in leave no RIC outside? Going in for a mayday is the RIC's job,
+  // and anyone may go if there's no RIC left to send.
+  function breaksTwoOut(s, c) {
+    if (ricOutside(s, c)) return false;
+    return !(anyDown(s) && (c.role === 'ric' || !s.crews.some(o => o.role === 'ric' && !o.down && !o.out)));
+  }
+  // Crews are inside with no RIC outside right now. During a mayday the RIC is where it should be.
+  function twoOutBroken(s) { return !anyDown(s) && !ricOutside(s) && s.crews.some(c => !c.out && interior(s, c.x, c.y)); }
+  // Counted once a minute, for every minute it goes on. It never blocks the player.
+  function violation(s, what) {
+    if (s.stats.twoOut.indexOf(s.turn) >= 0) return;
+    s.stats.twoOut.push(s.turn);
+    log(s, 'violation', 'TWO IN, TWO OUT: ' + what + ' with no RIC outside. Recorded as a violation.');
+  }
+
   function endTurn(s) {
     if (s.over) return s;
+    if (twoOutBroken(s)) violation(s, 'crews are inside');
     firePhase(s, false);
     for (const c of s.crews) {
       if (c.out) continue;
@@ -635,23 +677,20 @@
   // ---------------------------------------------------------------- actions
   // Shortest stretch of hose from the point of entry, counted in interior cells.
   function hoseLen(s, fromX, fromY, toX, toY) {
-    const d = hoseMap(s, fromX, fromY, toX, toY)[toX + ',' + toY];
+    const d = hoseMap(s, fromX, fromY)[toX + ',' + toY];
     return d === undefined ? Infinity : d;
   }
-  // The same for every cell the line can reach, by 'x,y'. Stops early at (toX, toY) if given.
-  function hoseMap(s, fromX, fromY, toX, toY) {
-    const seen = {}, len = {}, q = [[fromX, fromY, 0]];
-    seen[fromX + ',' + fromY] = true;
+  // The same for every cell the line can reach, by 'x,y'. Ground outside costs no reach,
+  // so those cells go to the front of the queue: the first visit is always the shortest.
+  function hoseMap(s, fromX, fromY) {
+    const len = {}, q = [[fromX, fromY, 0]];
     while (q.length) {
-      const [x, y, d] = q.shift();
-      len[x + ',' + y] = d;
-      if (x === toX && y === toY) break;
+      const [x, y, d] = q.shift(), k = x + ',' + y;
+      if (len[k] !== undefined) continue;
+      len[k] = d;
       for (const n of near(s, x, y)) {
-        const nx = n.x, ny = n.y;
-        if (seen[nx + ',' + ny]) continue;
-        if (!canPass(s.edges[n.key])) continue;
-        seen[nx + ',' + ny] = true;
-        q.push([nx, ny, d + (interior(s, nx, ny) ? 1 : 0)]);
+        if (len[n.x + ',' + n.y] !== undefined || !canPass(s.edges[n.key])) continue;
+        if (interior(s, n.x, n.y)) q.push([n.x, n.y, d + 1]); else q.unshift([n.x, n.y, d]);
       }
     }
     return len;
@@ -700,6 +739,7 @@
     }
     if (c.role === 'attack' && hands && inside && s.hazard[c.y][c.x] === 1) out.push({ type: 'water', dir: 'here', cost: 1, label: 'Clear smoke here' });
     if (inside && unsearchedNear(s, c).length) out.push({ type: 'search', cost: 1, label: 'Search around you (' + lname(roomName(s, room(s, c.x, c.y))) + ')' });
+    if (inside && hands && secondaryLeft(s, room(s, c.x, c.y)).length) out.push({ type: 'secondary', cost: rulesFor(s).secondaryCost, label: 'Secondary search (' + lname(roomName(s, room(s, c.x, c.y))) + ')' });
     const v = s.victims.find(x => x.state === 'found' && x.x === c.x && x.y === c.y);
     if (v && hands) out.push({ type: 'lift', target: v.id, cost: 1, label: 'Pick up the victim' });
     const dn = s.crews.find(o => o !== c && o.down && !o.carriedBy && o.x === c.x && o.y === c.y);
@@ -769,6 +809,7 @@
         log(s, 'attack', c.name + ' stretched the line in through the ' + lname(e.name || 'opening') + '.');
       }
       if (c.role === 'attack' && wasIn && !nowIn) c.lineFrom = null;
+      if (!wasIn && nowIn && breaksTwoOut(s, c)) violation(s, c.name + ' went in');
       c.prev = { x: c.x, y: c.y };
       c.x = nx; c.y = ny;
       if (c.carrying) {
@@ -798,6 +839,7 @@
       }
       const was = s.hazard[ty][tx];
       s.hazard[ty][tx] = was === 2 ? 1 : 0;
+      s.wet[ty][tx] = rulesFor(s).waterHolds;
       if (was === 2) s.rooms[room(s, tx, ty)].cooled = true;
       c.worked = true;
       if (was === 2 && s.stats.firstWater === null) {
@@ -806,6 +848,10 @@
       }
     } else if (a.type === 'search') {
       unsearchedNear(s, c).forEach(([x, y]) => markSearched(s, x, y, c));
+    } else if (a.type === 'secondary') {
+      const code = room(s, c.x, c.y);
+      secondaryLeft(s, code).forEach(([x, y]) => { s.second[y][x] = true; });
+      log(s, 'search', c.name + ' finished the secondary search of the ' + lname(roomName(s, code)) + '.');
     } else if (a.type === 'lift') {
       const v = s.victims.find(x => x.id === a.target);
       v.state = 'carried'; v.by = c.id; c.carrying = { kind: 'victim', id: v.id }; c.worked = true;
@@ -850,54 +896,47 @@
   };
 
   // First step on the cheapest path to any cell where goal(x, y) is true.
-  function stepToward(s, c, goal) { return findStep(s, c, goal, null); }
-  // The same for a crew that has to get away. findStep adds hose for every step, even back
-  // along the line, so Engine 1 at full stretch can look stuck when it isn't. If it finds
-  // nothing, look again using the real length of hose laid.
-  function escape(s, c, goal) {
-    const line = c.role === 'attack' && !c.carrying && !!c.lineFrom;
-    return findStep(s, c, goal, null) || (line ? findStep(s, c, goal, hoseMap(s, c.lineFrom.x, c.lineFrom.y)) : null);
-  }
-  function findStep(s, c, goal, laid) {
+  // For Engine 1 the hose counts too: a cell's stretch is the shorter of the way there and
+  // the line already laid (backing out along the line takes up hose), and a dearer path that
+  // uses less hose is kept, because it may reach further.
+  function stepToward(s, c, goal) {
     const sk = c.x + ',' + c.y;
     const line = c.role === 'attack' && !c.carrying;
-    const dist = {}, first = {}, hose = {}, from = {};
-    dist[sk] = 0;
-    hose[sk] = line && c.lineFrom ? hoseLen(s, c.lineFrom.x, c.lineFrom.y, c.x, c.y) : 0;
+    const laid = line && c.lineFrom ? hoseMap(s, c.lineFrom.x, c.lineFrom.y) : {};
+    const best = {};                       // least hose used so far to reach each cell
     const heap = new Heap();
-    heap.push([0, c.x, c.y]);
+    heap.push([0, c.x, c.y, laid[sk] || 0, null, 0]);
     while (heap.a.length) {
-      const [d0, x, y] = heap.pop();
-      const k = x + ',' + y;
-      if (d0 > dist[k]) continue;
+      const node = heap.pop(), [d0, x, y, h0] = node, k = x + ',' + y;
+      if (best[k] !== undefined && best[k] <= h0) continue;
+      best[k] = h0;
       if (k !== sk && goal(x, y)) {
-        const steps = [];   // cost of each step along the way, in order
-        for (let q = k; q !== sk; q = from[q]) steps.unshift(dist[q] - dist[from[q]]);
-        return { action: first[k], goal: { x: x, y: y }, cost: d0, steps: steps };
+        const steps = [];                  // cost of each step along the way, in order
+        let q = node;
+        for (; q[4][4]; q = q[4]) steps.unshift(q[5]);
+        steps.unshift(q[5]);
+        return { action: q[6], goal: { x: x, y: y }, cost: d0, steps: steps };
       }
       for (const n of near(s, x, y)) {
-        const nx = n.x, ny = n.y;
+        const nx = n.x, ny = n.y, nk = nx + ',' + ny;
         const e = s.edges[n.key];
         if (!e || e.kind === 'wall') continue;
-        if (interior(s, nx, ny) && s.hazard[ny][nx] === 2) continue;
+        const into = interior(s, nx, ny);
+        if (into && s.hazard[ny][nx] === 2) continue;
         let cost = n.rise ? rulesFor(s).stairCost : 1, needOpen = false;
         if (e.kind === 'door' && !e.open) { cost += (e.locked || e.heavy) ? 2 : 1; needOpen = true; }
         if (e.kind === 'window') cost += 1;
         if (c.carrying) cost += 1;
-        if (!line && interior(s, nx, ny) && nearFire(s, nx, ny)) cost += 2;
-        if (!line && interior(s, nx, ny) && s.rooms[room(s, nx, ny)].rollover) cost += 8;
+        if (!line && into && nearFire(s, nx, ny)) cost += 2;
+        if (!line && into && s.rooms[room(s, nx, ny)].rollover) cost += 8;
         let h = 0;
-        if (line) {
-          h = interior(s, nx, ny) ? (interior(s, x, y) ? hose[k] + 1 : 1) : 0;
-          if (laid && laid[nx + ',' + ny] < h) h = laid[nx + ',' + ny];
+        if (line && into) {
+          h = interior(s, x, y) ? h0 + 1 : 1;
+          if (laid[nk] < h) h = laid[nk];
           if (h > rulesFor(s).hoseReach) continue;
         }
-        const nk = nx + ',' + ny, nd = d0 + cost;
-        if (dist[nk] === undefined || nd < dist[nk]) {
-          dist[nk] = nd; hose[nk] = h; from[nk] = k;
-          first[nk] = k === sk ? (needOpen ? { type: 'door', dir: n.k } : { type: 'move', dir: n.k }) : first[k];
-          heap.push([nd, nx, ny]);
-        }
+        if (best[nk] !== undefined && best[nk] <= h) continue;
+        heap.push([d0 + cost, nx, ny, h, node, cost, { type: needOpen ? 'door' : 'move', dir: n.k }]);
       }
     }
     return null;
@@ -996,39 +1035,41 @@
 
     if (c.carrying) { const st = stepToward(s, c, isOutside(s)); return st ? st.action : null; }
     if (inside && (c.lowAir || (coordinated && s.damage >= rulesFor(s).collapseAt * 0.85))) {
-      let st = stepToward(s, c, isOutside(s));
-      if (!st) {
-        st = escape(s, c, isOutside(s));
-        if (!st && behave === 'attack') return bestWater(s, c, 2);   // fire is in the way: put water on it
-        if (st && c.air > turnsInside(s, c, st.steps) + 1 && !s.rooms[room(s, c.x, c.y)].rollover) st = null;
-      }
-      return st ? st.action : null;
+      const st = stepToward(s, c, isOutside(s));
+      if (st || behave !== 'attack') return st ? st.action : null;
+      // Fire is in the way: put water on it, moving up to it if need be.
+      const w = bestWater(s, c, 2), hit = w ? null : stepToward(s, c, (x, y) => canHitFireFrom(s, x, y));
+      return w || (hit ? hit.action : null);
     }
+    if (coordinated && inside && twoOutBroken(s)) { const st = stepToward(s, c, isOutside(s)); if (st) return st.action; }
     if (!inside && c.air <= rulesFor(s).airFull * 0.6) return c.ap >= 2 ? { type: 'bottle' } : null;
     // Rollover comes first. The line crew cools it, from the doorway when it can;
     // everyone else gets out of that room.
     const rolling = Object.keys(s.rooms).filter(k => s.rooms[k].rollover && roomCells(s, k).some(([x, y]) => s.hazard[y][x] === 2));
+    // Last action of the turn, in smoke next to fire: put water on our own area so it can't ignite.
+    if (behave === 'attack' && inside && c.ap === 1 && s.hazard[c.y][c.x] === 1 && !s.wet[c.y][c.x] &&
+        nearFire(s, c.x, c.y) && rolling.every(k => s.rooms[k].cooled)) return { type: 'water', dir: 'here' };
     if (behave === 'attack' && !c.carrying && rolling.length) {
       const w = waterInto(s, c, rolling);
       if (w) return w;
       // Reach a spot that can hit the rollover room, staying out of it if possible.
       const hits = (x, y) => canHitRoom(s, x, y, rolling);
-      let st = escape(s, c, (x, y) => hits(x, y) && rolling.indexOf(room(s, x, y)) < 0);
+      let st = stepToward(s, c, (x, y) => hits(x, y) && rolling.indexOf(room(s, x, y)) < 0);
       if (!st || st.cost >= c.ap) {
-        const st2 = escape(s, c, hits);
+        const st2 = stepToward(s, c, hits);
         if (st2 && st2.cost < c.ap) st = st2;
       }
       if (st && st.cost < c.ap) return st.action;
       // Can't cool it this turn: don't finish the turn inside it.
       if (inside && rolling.indexOf(room(s, c.x, c.y)) >= 0) {
-        const out = escape(s, c, (x, y) => rolling.indexOf(room(s, x, y)) < 0);
+        const out = stepToward(s, c, (x, y) => rolling.indexOf(room(s, x, y)) < 0);
         if (out) return out.action;
       }
       if (st && !(rolling.indexOf(room(s, st.goal.x, st.goal.y)) >= 0)) return st.action;
     }
     if (inside && s.rooms[room(s, c.x, c.y)].rollover) {
       const here = room(s, c.x, c.y);
-      const st = escape(s, c, (x, y) => room(s, x, y) !== here);
+      const st = stepToward(s, c, (x, y) => room(s, x, y) !== here);
       if (st) return st.action;
     }
 
@@ -1081,12 +1122,22 @@
       }
       return st.action;
     }
+    if (behave === 'search' && countHaz(s, 2) > 0) {
+      if (inside && secondaryLeft(s, room(s, c.x, c.y)).length) return c.ap >= rulesFor(s).secondaryCost ? { type: 'secondary' } : null;
+      const st2 = stepToward(s, c, (x, y) => interior(s, x, y) && secondaryLeft(s, room(s, x, y)).length > 0);
+      if (st2) return st2.action;
+    }
     if (behave === 'attack') {
       const w = bestWater(s, c, 1); if (w) return w;
       const st2 = stepToward(s, c, (x, y) => canHitFireFrom(s, x, y));
       if (st2) return st2.action;
     }
     return null;
+  }
+
+  function goesIn(s, c, dir) {
+    const n = near(s, c.x, c.y).find(q => q.k === dir);
+    return !interior(s, c.x, c.y) && interior(s, n.x, n.y);
   }
 
   // Let the Auto IC play the rest of this turn for every crew that still has actions.
@@ -1098,6 +1149,8 @@
       for (const c of s.crews.filter(x => x.role === role)) {
         while (!s.over && c.ap > 0 && !c.down && !c.out && guard++ < 300) {
           const a = choose(s, c, policy);
+          // The coordinated IC holds a crew outside rather than leave nobody out.
+          if (a && a.type === 'move' && policy !== 'independent' && goesIn(s, c, a.dir) && breaksTwoOut(s, c)) break;
           if (!a || !act(s, c.id, a)) break;
         }
       }
@@ -1120,14 +1173,14 @@
   function runBenchmark(opts) {
     opts = opts || {};
     const games = opts.games || 100, policy = opts.policy || 'coordinated', layout = opts.layout || 'ranch', seed0 = opts.seed || 1;
-    const r = { layout: layout, policy: policy, games: games, outcomes: {}, victims: 0, rescued: 0, lost: 0, maydays: 0, turns: 0, unfinished: 0 };
+    const r = { layout: layout, policy: policy, games: games, outcomes: {}, victims: 0, rescued: 0, lost: 0, maydays: 0, twoOut: 0, turns: 0, unfinished: 0 };
     Object.keys(OUTCOMES).forEach(k => { r.outcomes[k] = 0; });
     for (let i = 0; i < games; i++) {
       const s = autoPlay(newGame({ seed: seed0 + i, layout: layout }), policy);
       if (!s.over) { r.unfinished++; continue; }
       r.outcomes[s.over.outcome]++;
       r.victims += s.victims.length; r.rescued += s.stats.rescued; r.lost += s.stats.lost;
-      r.maydays += s.stats.maydays; r.turns += s.over.turn;
+      r.maydays += s.stats.maydays; r.twoOut += s.stats.twoOut.length; r.turns += s.over.turn;
     }
     r.avgTurns = Math.round(10 * r.turns / Math.max(1, games - r.unfinished)) / 10;
     return r;
@@ -1137,10 +1190,27 @@
   function canResume(s) {
     if (!s || s.version !== SAVE_VERSION || !hasLayout(s.layout) || !s.edges || !s.rooms || !Array.isArray(s.crews)) return false;
     const L = LAYOUTS[s.layout];
-    return [s.hazard, s.burn, s.searched].every(g => Array.isArray(g) && g.length === L.H && g.every(row => row.length === L.W));
+    return [s.hazard, s.burn, s.searched, s.second, s.wet].every(g => Array.isArray(g) && g.length === L.H && g.every(row => row.length === L.W));
   }
 
   // ---------------------------------------------------------------- after-action review
+  function minutes(list) { return (list.length > 1 ? 'minutes ' : 'minute ') + list.join(', '); }
+  // 100, less the points in SCORE. Every deduction is listed so a class can argue about it.
+  function score(s) {
+    const st = s.stats, off = [], over = s.over ? s.over.outcome : null;
+    const take = (n, each, text) => { if (n) off.push({ points: n * each, text: text }); };
+    take(st.twoOut.length, SCORE.twoOut, 'Two in, two out broken (' + minutes(st.twoOut) + ')');
+    take(over === 'lodd' ? 1 : 0, SCORE.firefighter, 'Firefighter lost');
+    take(st.maydays, SCORE.mayday, 'Maydays: ' + st.maydays);
+    take(st.lost, SCORE.victim, 'Occupants lost: ' + st.lost);
+    take(over === 'collapse' ? 1 : 0, SCORE.collapse, 'Building collapsed');
+    take(over === 'extended' ? 1 : 0, SCORE.extended, 'Time limit reached');
+    take(over && !st.searchDone && !st.allClear ? 1 : 0, SCORE.noSearch, 'Primary search not completed');
+    const late = s.crews.filter(c => c.lowAirTurns > 1).length;
+    take(late, SCORE.lowAir, 'Crews that stayed in after the low-air alarm: ' + late);
+    return { total: Math.max(0, 100 - off.reduce((n, o) => n + o.points, 0)), off: off };
+  }
+
   function afterAction(s) {
     const st = s.stats, k = counts(s);
     const lines = [], lessons = [];
@@ -1148,6 +1218,9 @@
     lines.push('Outcome: ' + (s.over ? s.over.label : 'incident still running') + ', minute ' + s.turn + '.');
     lines.push('First water on the fire: ' + (st.firstWater ? 'minute ' + st.firstWater : 'never') + '.');
     lines.push('Primary search: ' + (st.searchDone ? 'complete at minute ' + st.searchDone : k.search.done + ' of ' + k.search.total + ' areas checked') + '.');
+    lines.push('Secondary search: ' + k.secondary + ' of ' + k.search.total + ' areas checked.');
+    lines.push('All clear: ' + (st.allClear ? 'minute ' + st.allClear : 'not reached') + '.');
+    lines.push('Two in, two out: ' + (st.twoOut.length ? 'VIOLATION, no RIC outside in ' + minutes(st.twoOut) : 'kept') + '.');
     lines.push('Occupants: ' + k.victims.total + ' inside (dispatch reported ' + s.reported + '). Rescued ' + k.victims.rescued +
       ', lost ' + k.victims.lost + (k.victims.hidden ? ', never found ' + k.victims.hidden : '') + '.');
     const a2 = s.secondAlarm || {};
@@ -1166,14 +1239,18 @@
     if (st.maydays) {
       lessons.push({ topic: 'RIC and two-in, two-out', text: st.maydays + ' mayday(s). Keep the RIC staged outside with full air, and keep two out while two are in. OSHA 29 CFR 1910.134(g)(4) sets the two-in, two-out rule.' });
     }
+    if (st.twoOut.length) {
+      lessons.push({ topic: 'Two in, two out', text: 'Crews were inside with no RIC outside in ' + minutes(st.twoOut) +
+        '. Hold the RIC outside, or keep everyone out until one is staged. OSHA 29 CFR 1910.134(g)(4) sets the rule.' });
+    }
     if (s.victims.some(v => v.lostHidden)) lessons.push({ topic: 'Search priorities', text: 'A victim was lost before anyone reached them. Search the most likely places first: bedrooms, then near exits and along hallways.' });
     if (s.victims.some(v => v.state === 'lost' && !v.lostHidden)) lessons.push({ topic: 'Removal', text: 'A victim was found but did not make it out. Shorten the path out: use the nearest door or window.' });
     if (!lessons.length) lessons.push({ topic: 'Good operation', text: 'Early water, a complete search and everyone out. Try a harder incident: more occupants, or ' + layoutOf(s).harder + '.' });
-    return { lines: lines, lessons: lessons };
+    return { lines: lines, lessons: lessons, score: score(s) };
   }
 
   return {
-    RULES: RULES, LAYOUTS: LAYOUTS, OUTCOMES: OUTCOMES, SAVE_VERSION: SAVE_VERSION, canResume: canResume,
+    RULES: RULES, SCORE: SCORE, LAYOUTS: LAYOUTS, score: score, twoOutBroken: twoOutBroken, breaksTwoOut: breaksTwoOut, OUTCOMES: OUTCOMES, SAVE_VERSION: SAVE_VERSION, canResume: canResume,
     layoutOf: layoutOf, rulesFor: rulesFor, floorOf: floorOf, near: near,
     interior: interior, room: room, edgeAt: edgeAt, ekey: ekey, parseKey: parseKey, canPass: canPass, spreads: spreads,
     newGame: newGame, legalActions: legalActions, act: act, endTurn: endTurn, firePhase: firePhase,
