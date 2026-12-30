@@ -7,6 +7,16 @@ Based in **Pearl River County, Mississippi**.
 
 Pick a building (ranch home, mobile home or two-story home), then run three crews at the fire: Engine 1 on the attack line, Ladder 1 on primary search and Engine 2 as the rapid intervention crew (RIC). At minute 8 the second alarm brings Engine 3, which takes over as RIC so Engine 2 can join the search. You practise fire attack, search, door control, reading rollover, ventilation, air management and maydays. When it ends, you get an after-action review with a score. It runs in any browser, with no install and no account.
 
+## 3D view (beta)
+
+Open the game with **`?3d=1`** once on a device (for example [the game on GitHub Pages](https://sodaro-holdings.github.io/Fire-Fighter-Training/game/?3d=1)) and a **Show 3D view (beta)** panel appears under the map. `?3d=0` hides it again.
+
+- **Outside: size-up.** Walk around sides A to D. Smoke, fire, hot doors, stained windows and a sagging roof come from the engine's numbers.
+- **Inside: walk through.** First person, with the smoke layer, **Get low**, a thermal camera (surface heat only), stairs, and riding with a crew.
+- **People.** Firefighters in turnout gear with SCBA and their tools, found and rescued occupants, the attack line, and scenery trucks and a family pet. No injuries, burns or blood, and lost or hidden occupants are never shown. A notice explains this first, with a **Markers only** option.
+
+The 3D view only reads the game state, so seeds and the benchmark are unchanged. It is game art, not a fire model. Details: [`docs/3d-view.md`](docs/3d-view.md).
+
 ## Reference project
 
 Fireground's design was informed by our review of an open-source, agent-based structural fire rescue simulation inspired by the cooperative board game *Flash Point: Fire Rescue*, built with Python (Mesa) and a Unity client. It models firefighters moving through a burning building to rescue victims while fire spread and structural damage escalate. We use it as a reference for rule-driven, grid-and-agent fireground decision loops. Our review and benchmark are in [`docs/upstream-review.md`](docs/upstream-review.md).
@@ -23,6 +33,7 @@ See [`CREDITS.md`](CREDITS.md).
 | Path | What it is |
 |------|------------|
 | [`game/`](game/) | **Fireground beta.** `engine.js` (rules, fire spread, Auto IC, after-action review; no dependencies), `ui.js`, `game.css`, `index.html`. |
+| [`game/3d/`](game/3d/) | **3D view (beta, opt-in).** Outside size-up and inside walk-through drawn from the game's own state; never changes the game. See [`docs/3d-view.md`](docs/3d-view.md). |
 | [`docs/game-rules.md`](docs/game-rules.md) | Every rule in the game with its value and status: verified, checking, or a game assumption. Also the benchmark. |
 | [`tools/benchmark.js`](tools/benchmark.js) | Runs the Auto IC through many incidents: `node tools/benchmark.js 500` (add `--layout mobile`, `twostory` or `all`) |
 | [`tests/`](tests/) | Engine tests. They need only Node: `node --test tests/` |
