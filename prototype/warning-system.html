@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Apparatus Warning System Prototype</title>
+<style>
+  :root { --bg:#111418; --panel:#1b2027; --text:#e8eaed; --muted:#9aa3ad; --line:#2c333c; }
+  body { margin:0; font:15px/1.5 system-ui, sans-serif; background:var(--bg); color:var(--text); }
+  main { max-width:880px; margin:0 auto; padding:24px; }
+  h1 { font-size:20px; margin:0 0 4px; } p.note { color:var(--muted); margin:0 0 20px; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:16px; }
+  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  button { background:#262d36; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:8px 14px; font:inherit; cursor:pointer; }
+  button[aria-pressed="true"] { background:#b3261e; border-color:#e0453b; }
+  label { color:var(--muted); }
+  svg { width:100%; height:auto; display:block; }
+  .lamp { stroke:#000; stroke-width:1; }
+  #status { color:var(--muted); font-size:13px; margin-top:8px; min-height:1.5em; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Apparatus Warning System: prototype</h1>
+  <p class="note">Top-down view of a large apparatus (25 ft or longer) with eight NFPA 1900 warning zones.
+    The colors follow <code>docs/lights-and-sirens.md</code>, which is a draft and needs verification. All sounds are synthesized.</p>
+
+  <div class="panel">
+    <svg viewBox="0 0 560 260" aria-label="Apparatus top view with warning zones">
+      <rect x="120" y="70" width="320" height="120" rx="10" fill="#7a1410" stroke="#c9c9c9"/>
+      <rect x="400" y="78" width="34" height="104" rx="6" fill="#5e0f0c"/>
+      <text x="280" y="135" fill="#ddd" font-size="13" text-anchor="middle">ENGINE (front →)</text>
+      <g id="lamps"></g>
+    </svg>
+    <div class="row" style="margin-top:8px">
+      <label>Mode:</label>
+      <button data-mode="calling" aria-pressed="true">Responding (calling for right-of-way)</button>
+      <button data-mode="blocking" aria-pressed="false">On scene (blocking right-of-way)</button>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <label for="fpm">Flash rate</label>
+      <input id="fpm" type="range" min="60" max="240" value="90"><span id="fpmVal">90</span> fpm
+      <label style="margin-left:16px"><input id="blue" type="checkbox"> Allow blue (Mississippi status unconfirmed)</label>
+      <button id="lightsBtn" aria-pressed="false">Lights</button>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="row" id="sirens">
+      <label>Siren:</label>
+      <button data-tone="wail">Wail</button>
+      <button data-tone="yelp">Yelp</button>
+      <button data-tone="hilo">Hi-lo</button>
+      <button data-tone="phaser">Phaser</button>
+      <button data-tone="mech">Mechanical</button>
+      <button data-tone="off">Off</button>
+      <label style="margin-left:12px"><input id="rumbler" type="checkbox"> Rumbler</label>
+      <button id="horn">Hold for air horn</button>
+    </div>
+    <div id="status"></div>
+  </div>
+</main>
+<script>
+// Zone A = front, B = right (passenger side), C = rear, D = left (driver side).
+// Each zone has an upper and a lower level, two lamps each: 16 lamps in total.
+const ZONES = {
+  A: { pts: [[448,95],[448,165]], colors: ['red','white','red','white'] },
+  B: { pts: [[200,198],[360,198]], colors: ['red','amber','red','amber'] },
+  C: { pts: [[112,95],[112,165]], colors: ['red','amber','red','amber'] },
+  D: { pts: [[200,62],[360,62]], colors: ['red','amber','red','amber'] },
+};
+const HEX = { red:'#ff2a1f', white:'#ffffff', amber:'#ffb000', blue:'#2a6bff', off:'#2a2f36' };
+let mode = 'calling', lightsOn = false, phase = 0, allowBlue = false;
+
+// Returns the color a lamp may show, given its zone, the mode and the requested color.
+// Rules are in docs/lights-and-sirens.md, section 1. A disallowed color swaps to red
+// rather than going dark, so each zone keeps its two-lamp minimum (like a dual-color lamp).
+function allowedColor(zone, mode, color) {
+  const responding = mode === 'calling';
+  if (color === 'blue' && !allowBlue) return 'red';                // Mississippi: unconfirmed
+  if (color === 'amber' && responding && zone === 'A') return 'red'; // no amber to the front
+  if (color === 'white' && (!responding || zone === 'C')) return 'red'; // no white on scene or to the rear
+  return color;
+}
+
+const lampsG = document.getElementById('lamps');
+const lamps = [];
+for (const [zone, z] of Object.entries(ZONES)) {
+  z.pts.forEach(([x, y], i) => {
+    for (const level of [0, 1]) {               // 0 = upper, 1 = lower
+      const horizontal = zone === 'B' || zone === 'D';
+      const dx = horizontal ? 0 : (level ? 14 : -14), dy = horizontal ? (level ? 10 : -10) : 0;
+      const c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      c.setAttribute('cx', x + dx); c.setAttribute('cy', y + dy); c.setAttribute('r', level ? 6 : 9);
+      c.setAttribute('class', 'lamp'); lampsG.appendChild(c);
+      lamps.push({ el: c, zone, side: i, requested: z.colors[i * 2 + level] });
+    }
+  });
+}
+
+function render() {
+  for (const l of lamps) {
+    const color = allowedColor(l.zone, mode, allowBlue && l.side === 1 && l.requested !== 'white' ? 'blue' : l.requested);
+    // Alternate-flash: lamps on side 0 and side 1 of each zone take turns.
+    const lit = lightsOn && color !== 'off' && (phase % 2) === l.side;
+    l.el.setAttribute('fill', lit ? HEX[color] : HEX.off);
+    l.el.style.filter = lit ? `drop-shadow(0 0 8px ${HEX[color]})` : 'none';
+  }
+}
+let timer;
+function restartFlash() {
+  clearInterval(timer);
+  const fpm = +document.getElementById('fpm').value;
+  // Each lamp flashes once per two phases, so the phase rate is 2 x fpm.
+  timer = setInterval(() => { phase++; render(); }, 60000 / (fpm * 2));
+}
+document.getElementById('fpm').oninput = e => { document.getElementById('fpmVal').textContent = e.target.value; restartFlash(); };
+document.getElementById('blue').onchange = e => { allowBlue = e.target.checked; render(); };
+document.getElementById('lightsBtn').onclick = e => { lightsOn = !lightsOn; e.target.setAttribute('aria-pressed', lightsOn); render(); };
+document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => {
+  mode = b.dataset.mode;
+  document.querySelectorAll('[data-mode]').forEach(x => x.setAttribute('aria-pressed', x === b));
+  render();
+});
+restartFlash(); render();
+
+// ---- Synthesized sirens (approximate frequencies, tuned by ear: see the research doc) ----
+let ctx, master, osc, lfo, lfoGain, rumble, rumbleGain, tone = 'off';
+function audio() {
+  if (!ctx) {
+    ctx = new AudioContext();
+    master = ctx.createGain(); master.gain.value = 0.15;
+    const shaper = ctx.createBiquadFilter(); shaper.type = 'lowpass'; shaper.frequency.value = 3500;
+    master.connect(shaper).connect(ctx.destination);
+  }
+  return ctx;
+}
+function stopSiren() {
+  for (const n of [osc, lfo, rumble]) { try { n && n.stop(); } catch {} }
+  osc = lfo = rumble = null;
+}
+// center/depth in Hz; rate in sweeps per second; shape is the LFO waveform.
+function sweep(center, depth, rate, shape, wave = 'square') {
+  const c = audio();
+  osc = c.createOscillator(); osc.type = wave; osc.frequency.value = center;
+  lfo = c.createOscillator(); lfo.type = shape; lfo.frequency.value = rate;
+  lfoGain = c.createGain(); lfoGain.gain.value = depth;
+  lfo.connect(lfoGain).connect(osc.frequency);
+  osc.connect(master); osc.start(); lfo.start();
+  if (document.getElementById('rumbler').checked) {
+    // Rumbler: low-frequency copy of the sweep inside the documented 182-400 Hz band.
+    rumble = c.createOscillator(); rumble.type = 'sine'; rumble.frequency.value = 290;
+    const g = c.createGain(); g.gain.value = 110; lfo.connect(g).connect(rumble.frequency);
+    rumbleGain = c.createGain(); rumbleGain.gain.value = 0.9; rumble.connect(rumbleGain).connect(master); rumble.start();
+  }
+}
+const TONES = {
+  wail:   () => sweep(1000, 400, 0.22, 'triangle'),   // ~4.5 s per cycle
+  yelp:   () => sweep(1000, 400, 3.0, 'triangle'),    // ~3 cycles/s (1978 article)
+  hilo:   () => sweep(865, 95, 0.9, 'square'),        // two alternating pitches
+  phaser: () => sweep(1100, 300, 11, 'sawtooth'),     // very fast warble
+  mech:   () => sweep(700, 250, 0.12, 'sine', 'sawtooth'), // slow coaster-style growl
+};
+document.querySelectorAll('[data-tone]').forEach(b => b.onclick = () => {
+  stopSiren(); tone = b.dataset.tone;
+  document.querySelectorAll('[data-tone]').forEach(x => x.setAttribute('aria-pressed', x === b && tone !== 'off'));
+  if (TONES[tone]) TONES[tone]();
+  document.getElementById('status').textContent = tone === 'off' ? 'Siren off' : `Siren: ${b.textContent}`;
+});
+document.getElementById('rumbler').onchange = () => { if (TONES[tone]) { stopSiren(); TONES[tone](); } };
+
+// Air horn: two detuned low sawtooths, only while the button is held down.
+let horn = [];
+const hornBtn = document.getElementById('horn');
+hornBtn.onpointerdown = () => {
+  const c = audio();
+  horn = [233, 277].map(f => { const o = c.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f; o.connect(master); o.start(); return o; });
+};
+const hornOff = () => { horn.forEach(o => o.stop()); horn = []; };
+hornBtn.onpointerup = hornOff; hornBtn.onpointerleave = hornOff;
+</script>
+</body>
+</html>

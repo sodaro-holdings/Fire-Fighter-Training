@@ -1,0 +1,6 @@
+.DS_Store
+__pycache__/
+*.pyc
+.venv/
+# Local-only copy of the unlicensed reference code: never commit
+upstream-sandbox/

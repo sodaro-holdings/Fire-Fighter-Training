@@ -1,0 +1,41 @@
+name: Game feedback
+description: A rule that's wrong, an improvement, or something that felt unrealistic.
+title: "[Feedback] "
+labels: ["feedback", "status: idea"]
+body:
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What kind of feedback?
+      options:
+        - Rule correction (the game does something real crews wouldn't)
+        - Improvement or new scenario
+        - Look or sound (lights, sirens, trucks, buildings)
+        - Bug
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened in the game, and what should happen instead?
+    validations:
+      required: true
+  - type: input
+    id: source
+    attributes:
+      label: Source, if you know one
+      description: SOG section, NFPA standard, course chapter, or "my officer said". This helps us verify it.
+  - type: textarea
+    id: media
+    attributes:
+      label: Screenshots, photos or video (optional)
+      description: Drag files here. No victims, patients, plates, or faces without consent.
+  - type: dropdown
+    id: role
+    attributes:
+      label: Your fire-service role (optional)
+      options:
+        - Firefighter
+        - Officer
+        - Instructor
+        - Other / not in the fire service

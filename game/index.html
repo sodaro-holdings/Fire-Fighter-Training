@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fireground (beta): structure-fire training game | Sodaro Holdings</title>
+<meta name="description" content="Play Fireground, a free browser training game: run an attack line, primary search and RIC at a house fire, then read the after-action review.">
+<meta name="robots" content="index, follow">
+<meta name="theme-color" content="#0f1216">
+<link rel="canonical" href="https://sodaro.com/ps/fire/play/">
+<link rel="stylesheet" href="game.css">
+</head>
+<body class="ff-game ff-page">
+<div class="ff-wrap">
+<div class="ff-top">
+  <h1>Fireground <small>BETA</small></h1>
+  <p class="ff-muted">A training game for structure-fire decisions. <a href="https://sodaro.com/ps/fire/">About the project</a> · <a href="https://github.com/sodaro-holdings/Fire-Fighter-Training" target="_blank" rel="noopener noreferrer">Source on GitHub</a></p>
+</div>
+<div class="ff-grid">
+  <section class="ff-panel" aria-label="Fireground map">
+    <canvas id="ff-map" width="640" height="512" tabindex="0" role="img" aria-label="Top-down map of a single-story ranch home with the fire, smoke, crews and victims. Select a crew, then click a cell next to it or use the arrow keys to move."></canvas>
+    <div class="ff-legend" aria-hidden="true">
+      <span><i style="background:#ff5a3c"></i>Engine 1: attack line</span><span><i style="background:#ffd23c"></i>Ladder 1: search</span><span><i style="background:#4ea3ff"></i>Engine 2: RIC until minute 8, then search</span><span><i style="background:#4ea3ff"></i>Engine 3: second alarm, RIC from minute 8</span>
+      <span><i style="background:#ff7a14"></i>Fire</span><span><i style="background:#8c8c8c"></i>Smoke</span><span><i style="background:#a0703c"></i>Closed door</span><span><i style="background:#c0392b"></i>Locked door</span><span><i style="background:#8cc8ff"></i>Window</span><span><i style="border:2px solid #ffaa00"></i>Rollover warning</span><span><i style="background:transparent;border-left:2px solid #78dc8c;border-top:2px solid #78dc8c"></i>Searched</span>
+    </div>
+    <div class="ff-stats">
+      <div class="ff-stat"><span>Minute</span><b id="ff-turn">1</b></div>
+      <div class="ff-stat"><span>Fire cells</span><b id="ff-fire">0</b></div>
+      <div class="ff-stat"><span>Smoke cells</span><b id="ff-smoke">0</b></div>
+      <div class="ff-stat"><span>Primary search</span><b id="ff-search">0 / 48</b></div>
+      <div class="ff-stat"><span>Dispatch reported</span><b id="ff-reported">?</b></div>
+      <div class="ff-stat"><span>Structure <b id="ff-damage-t">0%</b></span><div class="ff-dmg"><i id="ff-damage"></i></div></div>
+    </div>
+    <p class="ff-muted" id="ff-vic"></p>
+    <p class="ff-sr" id="ff-live" aria-live="polite"></p>
+  </section>
+  <div>
+    <section class="ff-panel" aria-labelledby="ff-h-crews">
+      <h2 id="ff-h-crews">Crews (keys 1 to 4)</h2>
+      <div class="ff-crews" id="ff-crews"></div>
+    </section>
+    <section class="ff-panel" aria-labelledby="ff-h-act">
+      <h2 id="ff-h-act">Actions for the selected crew</h2>
+      <div class="ff-actions" id="ff-actions"></div>
+      <div class="ff-row" style="margin-top:10px">
+        <button class="ff-btn primary" id="ff-end" type="button">End turn (E)</button>
+        <button class="ff-btn" id="ff-auto" type="button" title="The built-in incident commander plays the rest of this turn">Auto IC this turn</button>
+        <button class="ff-btn" id="ff-allclear" type="button" title="Search complete and nobody inside: go defensive">Declare all clear</button>
+      </div>
+    </section>
+    <section class="ff-panel" aria-labelledby="ff-h-log">
+      <h2 id="ff-h-log">Radio log</h2>
+      <ul class="ff-log" id="ff-log"></ul>
+    </section>
+    <section class="ff-panel" aria-labelledby="ff-h-new">
+      <h2 id="ff-h-new">New incident</h2>
+      <div class="ff-row">
+        <label for="ff-origin">Fire starts in</label>
+        <select id="ff-origin"><option value="">Random room</option><option value="K">Kitchen</option><option value="L">Living room</option><option value="A">Bedroom 1</option><option value="B">Bedroom 2</option><option value="C">Bedroom 3</option><option value="D">Den</option><option value="G">Garage</option></select>
+        <label for="ff-occ">Occupants</label>
+        <select id="ff-occ"><option value="random">Random (0 to 3)</option><option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option></select>
+      </div>
+      <div class="ff-row" style="margin-top:8px">
+        <label for="ff-seed">Seed</label><input id="ff-seed" inputmode="numeric" autocomplete="off">
+        <button class="ff-btn" id="ff-new" type="button">Start (same seed)</button>
+        <button class="ff-btn" id="ff-random" type="button">Random incident</button>
+      </div>
+      <div class="ff-row" style="margin-top:8px">
+        <button class="ff-btn" id="ff-export" type="button">Copy game state for an AI reviewer</button>
+      </div>
+      <textarea id="ff-export-out" hidden readonly aria-label="Game state as JSON"></textarea>
+      <p class="ff-note">Same seed, same incident: share a seed so a class can run the same fire. Your game saves in this browser.</p>
+    </section>
+  </div>
+</div>
+<p class="ff-note">Fireground is an original training game by Sodaro Holdings, built in Pearl River County, Mississippi. It uses no code from the reference simulation we reviewed. It is not official guidance. Always follow your department's SOGs and your instructors. <a href="https://github.com/sodaro-holdings/Fire-Fighter-Training/issues/new/choose" target="_blank" rel="noopener noreferrer">Report a rule that's wrong</a>.</p>
+</div>
+<div class="ff-review" id="ff-review" hidden role="dialog" aria-modal="true" aria-labelledby="ff-review-h">
+  <div class="ff-review-box">
+    <h2 id="ff-review-h" class="ff-sr">After-action review</h2>
+    <div id="ff-review-body"></div>
+    <div class="ff-row" style="margin-top:14px">
+      <button class="ff-btn primary" id="ff-review-again" type="button">Run this fire again</button>
+      <button class="ff-btn" id="ff-review-close" type="button">Close (Esc)</button>
+    </div>
+  </div>
+</div>
+<script src="engine.js"></script><script src="ui.js" defer></script>
+</body>
+</html>

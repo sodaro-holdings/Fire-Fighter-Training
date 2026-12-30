@@ -1,0 +1,71 @@
+# Fire Fighter Training
+
+**Fireground (beta): a structure-fire training game, plus research and prototypes.**
+Based in **Pearl River County, Mississippi**.
+
+**▶ Play it:** [Fireground beta](https://sodaro-holdings.github.io/Fire-Fighter-Training/game/) (also at [sodaro.com/ps/fire/play/](https://sodaro.com/ps/fire/play/)). Project page: [sodaro.com/ps/fire/](https://sodaro.com/ps/fire/).
+
+You run three crews at a house fire: Engine 1 on the attack line, Ladder 1 on primary search and Engine 2 as the rapid intervention crew (RIC). At minute 8 the second alarm brings Engine 3, which takes over as RIC so Engine 2 can join the search. You practise fire attack, search, door control, reading rollover, ventilation, air management and maydays. When it ends, you get an after-action review. It runs in any browser, with no install and no account.
+
+## Reference project
+
+Fireground's design was informed by our review of an open-source, agent-based structural fire rescue simulation inspired by the cooperative board game *Flash Point: Fire Rescue*, built with Python (Mesa) and a Unity client. It models firefighters moving through a burning building to rescue victims while fire spread and structural damage escalate. We use it as a reference for rule-driven, grid-and-agent fireground decision loops. Our review and benchmark are in [`docs/upstream-review.md`](docs/upstream-review.md).
+
+> This project is an original training game. It doesn't contain code or assets
+> from the reference simulation's repository, which has no license, or from the
+> board game. We study the reference project and build our own rules from
+> fire-service training material, our local SOGs and NFPA standards.
+
+See [`CREDITS.md`](CREDITS.md).
+
+## What's here
+
+| Path | What it is |
+|------|------------|
+| [`game/`](game/) | **Fireground beta.** `engine.js` (rules, fire spread, Auto IC, after-action review; no dependencies), `ui.js`, `game.css`, `index.html`. |
+| [`docs/game-rules.md`](docs/game-rules.md) | Every rule in the game with its value and status: verified, checking, or a game assumption. Also the benchmark. |
+| [`tools/benchmark.js`](tools/benchmark.js) | Runs the Auto IC through many incidents: `node tools/benchmark.js 500` |
+| [`docs/upstream-review.md`](docs/upstream-review.md) | Review and benchmark of the reference simulation: bugs found, measured win rates, how it compares to other approaches, and where Claude could plug in |
+| [`docs/lights-and-sirens.md`](docs/lights-and-sirens.md) | Research on US fire apparatus warning lights (NFPA 1900) and sirens, with Mississippi rules |
+| [`prototype/warning-system.html`](prototype/warning-system.html) | Browser prototype: 8-zone warning lights and synthesized sirens ([try it](https://sodaro-holdings.github.io/Fire-Fighter-Training/prototype/warning-system.html), sound on) |
+| [`docs/feedback-log.md`](docs/feedback-log.md) | Verified corrections and improvements that feed back into the game and its AI |
+
+## How the game answers the review
+
+The upstream review found four bugs in the reference simulation. Fireground is written from scratch, and each one is designed out:
+
+| Reference issue | In Fireground |
+|---|---|
+| Smoke never becomes fire | Smoke next to fire ignites. The chance grows with every open window or door to the outside. |
+| Fire lands outside the building | Only the 48 interior areas can burn. |
+| Random games never end | Every game ends: under control, all clear, collapse, firefighter lost, or a 60-minute time limit. |
+| No ending when nobody is left to rescue | **All clear**: once the search is complete and nobody is inside, you can go defensive. |
+| Crews chase the same target | The coordinated Auto IC assigns rooms and victims, and the RIC stays outside until a mayday. The second alarm adds a searcher without leaving the scene without a RIC. |
+
+## Help improve the game
+
+Firefighters, instructors and anyone who knows the trucks and buildings in
+this area can help. **[Open an issue](../../issues/new/choose)** and pick:
+
+- **Game feedback**: a rule that's wrong, a scenario idea, or something that felt unrealistic.
+- **Real-life reference**: photos or video of apparatus, stations, building types,
+  or (sanitized) incident scenes, so the game looks and behaves like the real thing.
+
+Every submission starts out as an **idea**. It becomes a game rule only after
+someone checks it against the SOG, NFPA or the course material, and the
+result is recorded in the [feedback log](docs/feedback-log.md). That log is
+also what the AI reads, so it learns from corrections people have verified
+rather than from guesses.
+
+**Please don't post** photos that show victims or patients, faces of people
+who haven't agreed, license plates, private home addresses, or anything a
+department hasn't cleared for public release.
+
+## License
+
+[MIT](LICENSE), copyright 2026 Sodaro Holdings. It covers the code and docs in this repository only. It doesn't grant any rights to the reference simulation or to *Flash Point: Fire Rescue*, and nothing from either is included here.
+
+## Status
+
+Beta. Nothing here is official guidance from any fire department. Always follow
+your department's SOGs and your instructors.

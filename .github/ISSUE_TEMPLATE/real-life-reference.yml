@@ -1,0 +1,48 @@
+name: Real-life reference
+description: Photos or video of trucks, stations, buildings or (sanitized) incidents, so the game matches reality.
+title: "[Reference] "
+labels: ["real-life", "status: idea"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Before you upload:** only post material that's yours or cleared by your department.
+        Don't post victims or patients, faces of people who haven't agreed, license plates,
+        private home addresses, or anything under investigation.
+  - type: dropdown
+    id: subject
+    attributes:
+      label: What does it show?
+      options:
+        - Apparatus (engine, tanker, brush truck, rescue)
+        - Warning lights or siren (video or audio welcome)
+        - Fire station
+        - Building type (house, mobile home, church, store, school…)
+        - Incident scene or training burn
+        - Equipment or PPE
+    validations:
+      required: true
+  - type: textarea
+    id: media
+    attributes:
+      label: Photos, video or audio
+      description: Drag files here.
+    validations:
+      required: true
+  - type: input
+    id: where
+    attributes:
+      label: Department or general area
+      description: For example "Poplarville FD" or "rural north county". No street addresses.
+  - type: textarea
+    id: notes
+    attributes:
+      label: What should the game learn from this?
+      description: For example "our tankers run red and white only", or "most homes here are single-story on piers".
+  - type: checkboxes
+    id: consent
+    attributes:
+      label: Permission
+      options:
+        - label: I own this material or my department cleared it, and it can be used publicly in this project.
+          required: true
