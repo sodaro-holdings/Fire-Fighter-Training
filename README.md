@@ -5,7 +5,7 @@ Based in **Pearl River County, Mississippi**.
 
 **▶ Play it:** [Fireground beta](https://sodaro-holdings.github.io/Fire-Fighter-Training/game/) (also at [sodaro.com/ps/fire/play/](https://sodaro.com/ps/fire/play/)). Project page: [sodaro.com/ps/fire/](https://sodaro.com/ps/fire/).
 
-You run three crews at a house fire: Engine 1 on the attack line, Ladder 1 on primary search and Engine 2 as the rapid intervention crew (RIC). At minute 8 the second alarm brings Engine 3, which takes over as RIC so Engine 2 can join the search. You practise fire attack, search, door control, reading rollover, ventilation, air management and maydays. When it ends, you get an after-action review. It runs in any browser, with no install and no account.
+Pick a building (ranch home, mobile home or two-story home), then run three crews at the fire: Engine 1 on the attack line, Ladder 1 on primary search and Engine 2 as the rapid intervention crew (RIC). At minute 8 the second alarm brings Engine 3, which takes over as RIC so Engine 2 can join the search. You practise fire attack, search, door control, reading rollover, ventilation, air management and maydays. When it ends, you get an after-action review. It runs in any browser, with no install and no account.
 
 ## Reference project
 
@@ -24,7 +24,8 @@ See [`CREDITS.md`](CREDITS.md).
 |------|------------|
 | [`game/`](game/) | **Fireground beta.** `engine.js` (rules, fire spread, Auto IC, after-action review; no dependencies), `ui.js`, `game.css`, `index.html`. |
 | [`docs/game-rules.md`](docs/game-rules.md) | Every rule in the game with its value and status: verified, checking, or a game assumption. Also the benchmark. |
-| [`tools/benchmark.js`](tools/benchmark.js) | Runs the Auto IC through many incidents: `node tools/benchmark.js 500` |
+| [`tools/benchmark.js`](tools/benchmark.js) | Runs the Auto IC through many incidents: `node tools/benchmark.js 500` (add `--layout mobile`, `twostory` or `all`) |
+| [`tests/`](tests/) | Engine tests. They need only Node: `node --test tests/` |
 | [`docs/upstream-review.md`](docs/upstream-review.md) | Review and benchmark of the reference simulation: bugs found, measured win rates, how it compares to other approaches, and where Claude could plug in |
 | [`docs/lights-and-sirens.md`](docs/lights-and-sirens.md) | Research on US fire apparatus warning lights (NFPA 1900) and sirens, with Mississippi rules |
 | [`prototype/warning-system.html`](prototype/warning-system.html) | Browser prototype: 8-zone warning lights and synthesized sirens ([try it](https://sodaro-holdings.github.io/Fire-Fighter-Training/prototype/warning-system.html), sound on) |
@@ -37,7 +38,7 @@ The upstream review found four bugs in the reference simulation. Fireground is w
 | Reference issue | In Fireground |
 |---|---|
 | Smoke never becomes fire | Smoke next to fire ignites. The chance grows with every open window or door to the outside. |
-| Fire lands outside the building | Only the 48 interior areas can burn. |
+| Fire lands outside the building | Only the areas inside the building can burn. |
 | Random games never end | Every game ends: under control, all clear, collapse, firefighter lost, or a 60-minute time limit. |
 | No ending when nobody is left to rescue | **All clear**: once the search is complete and nobody is inside, you can go defensive. |
 | Crews chase the same target | The coordinated Auto IC assigns rooms and victims, and the RIC stays outside until a mayday. The second alarm adds a searcher without leaving the scene without a RIC. |
