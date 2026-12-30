@@ -14,12 +14,19 @@
 <div class="ff-wrap">
 <div class="ff-top">
   <h1>Fireground <small>BETA</small></h1>
+  <div class="ff-tools">
+    <button class="ff-btn ff-help-btn" id="ff-help-open" type="button" aria-haspopup="dialog" aria-label="Help: controls and map key" title="Help (?)">?</button>
+    <button class="ff-btn ff-pad-toggle" id="ff-pad-toggle" type="button" aria-pressed="false">Move pad</button>
+  </div>
   <p class="ff-muted">A training game for structure-fire decisions. <a href="https://sodaro.com/ps/fire/">About the project</a> · <a href="https://github.com/sodaro-holdings/Fire-Fighter-Training" target="_blank" rel="noopener noreferrer">Source on GitHub</a></p>
 </div>
 <div class="ff-grid">
   <section class="ff-panel" aria-label="Fireground map">
-    <canvas id="ff-map" width="640" height="512" tabindex="0" role="img" aria-label="Top-down map of a single-story ranch home with the fire, smoke, crews and victims. Select a crew, then click a cell next to it or use the arrow keys to move."></canvas>
-    <div class="ff-legend" aria-hidden="true">
+    <div class="ff-mapbox">
+    <canvas id="ff-map" width="640" height="512" tabindex="0" role="img" aria-label="Top-down map of a single-story ranch home with the fire, smoke, crews and victims. Select a crew, then click a cell next to it or use the arrow keys or the move pad to move."></canvas>
+    <div class="ff-choose" id="ff-choose" role="group" aria-label="Crews in this space: pick one" hidden></div>
+    </div>
+    <div class="ff-legend" id="ff-legend" aria-hidden="true">
       <span><i style="background:#ff5a3c"></i>Engine 1: attack line</span><span><i style="background:#ffd23c"></i>Ladder 1: search</span><span><i style="background:#4ea3ff"></i>Engine 2: RIC until minute 8, then search</span><span><i style="background:#4ea3ff"></i>Engine 3: second alarm, RIC from minute 8</span>
       <span><i style="background:#ff7a14"></i>Fire</span><span><i style="background:#8c8c8c"></i>Smoke</span><span><i style="background:#a0703c"></i>Closed door</span><span><i style="background:#c0392b"></i>Locked door</span><span><i style="background:#8cc8ff"></i>Window</span><span><i style="border:2px solid #ffaa00"></i>Rollover warning</span><span><i style="background:transparent;border-left:2px solid #78dc8c;border-top:2px solid #78dc8c"></i>Searched</span>
     </div>
@@ -41,7 +48,7 @@
     </section>
     <section class="ff-panel" aria-labelledby="ff-h-act">
       <h2 id="ff-h-act">Actions for the selected crew</h2>
-      <div class="ff-actions" id="ff-actions"></div>
+      <div class="ff-actions" id="ff-actions" role="group" aria-labelledby="ff-h-act" tabindex="-1"></div>
       <div class="ff-row" style="margin-top:10px">
         <button class="ff-btn primary" id="ff-end" type="button">End turn (E)</button>
         <button class="ff-btn" id="ff-auto" type="button" title="The built-in incident commander plays the rest of this turn">Auto IC this turn</button>
@@ -73,6 +80,19 @@
     </section>
   </div>
 </div>
+<div class="ff-pad" id="ff-pad" role="group" aria-label="Move pad for the selected crew">
+  <div class="ff-pad-keys">
+    <button class="ff-pad-b ff-pad-n" type="button" data-dir="N" aria-label="North"><span aria-hidden="true">&#9650;</span><small aria-hidden="true"></small></button>
+    <button class="ff-pad-b ff-pad-w" type="button" data-dir="W" aria-label="West"><span aria-hidden="true">&#9664;</span><small aria-hidden="true"></small></button>
+    <button class="ff-pad-b ff-pad-s" type="button" data-dir="S" aria-label="South"><span aria-hidden="true">&#9660;</span><small aria-hidden="true"></small></button>
+    <button class="ff-pad-b ff-pad-e" type="button" data-dir="E" aria-label="East"><span aria-hidden="true">&#9654;</span><small aria-hidden="true"></small></button>
+  </div>
+  <div class="ff-pad-side">
+    <p class="ff-pad-who"><span class="ff-dot" id="ff-pad-dot"></span><span><strong id="ff-pad-name"></strong> <span id="ff-pad-ap"></span></span></p>
+    <button class="ff-btn ff-help-btn" id="ff-pad-help" type="button" aria-haspopup="dialog" aria-label="Help: controls and map key">?</button>
+    <button class="ff-btn primary" id="ff-pad-end" type="button">End turn</button>
+  </div>
+</div>
 <p class="ff-note">Fireground is an original training game by Sodaro Holdings, built in Pearl River County, Mississippi. It uses no code from the reference simulation we reviewed. It is not official guidance. Always follow your department's SOGs and your instructors. <a href="https://github.com/sodaro-holdings/Fire-Fighter-Training/issues/new/choose" target="_blank" rel="noopener noreferrer">Report a rule that's wrong</a>.</p>
 </div>
 <div class="ff-review" id="ff-review" hidden role="dialog" aria-modal="true" aria-labelledby="ff-review-h">
@@ -83,6 +103,22 @@
       <button class="ff-btn primary" id="ff-review-again" type="button">Run this fire again</button>
       <button class="ff-btn" id="ff-review-close" type="button">Close (Esc)</button>
     </div>
+  </div>
+</div>
+<div class="ff-review" id="ff-help" hidden role="dialog" aria-modal="true" aria-labelledby="ff-help-h">
+  <div class="ff-review-box">
+    <div class="ff-help-top"><h2 id="ff-help-h">How to play</h2><button class="ff-btn" id="ff-help-close" type="button">Close (Esc)</button></div>
+    <dl class="ff-keys">
+      <div><dt>Pick a crew</dt><dd>Tap it in the crew list to select it and flash it on the map, or tap it on the map. If crews share a space, a short list opens. Keys: <kbd>1</kbd> to <kbd>4</kbd>.</dd></div>
+      <div><dt>Move</dt><dd>Move pad arrows, or tap the space next to the crew. Keys: arrow keys or <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd>.</dd></div>
+      <div><dt>Doors</dt><dd>If the crew can't move that way, the same arrow works the door there. The move pad arrow then says &ldquo;Door&rdquo;.</dd></div>
+      <div><dt>Water, search, rescue</dt><dd>Use the action buttons for the selected crew. Each one shows its cost in action points (AP).</dd></div>
+      <div><dt>End turn</dt><dd>The End turn button, or key <kbd>E</kbd>. One turn is about one minute.</dd></div>
+      <div><dt>This help</dt><dd>The ? button or the <kbd>?</kbd> key. Close it with <kbd>Esc</kbd> or the Close button.</dd></div>
+    </dl>
+    <h3>Map key</h3>
+    <div id="ff-help-legend"></div>
+    <p class="ff-muted">Training game, not official guidance. Follow your department's SOGs and your instructors.</p>
   </div>
 </div>
 <script src="engine.js"></script><script src="ui.js" defer></script>

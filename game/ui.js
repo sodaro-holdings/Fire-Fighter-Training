@@ -10,7 +10,11 @@
   if (!E || !canvas) return;
   const ctx = canvas.getContext('2d');
   const CELL = 64;
-  const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const MAP_W = E.W * CELL, MAP_H = E.H * CELL;   // drawing units; the canvas itself is sized to the screen
+  const FRAME_MS = 80;                            // about 12 frames a second, only while something moves
+  const LOCATE_MS = 1400;
+  const motion = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+  let reduce = !!(motion && motion.matches);
   const ROLE = {
     attack: { color: '#ff5a3c', label: 'Attack line' },
     search: { color: '#ffd23c', label: 'Primary search' },
@@ -18,11 +22,14 @@
   };
   const SAVE_KEY = 'fireground-save-v2';
   let s, selected = 'E1', shownEnd = false, frame = 0;
+  let raf = 0, timer = 0, tokenScale = 1;         // drawing
+  let locateId = null, locateUntil = 0;           // crew being pointed out on the map
+  let announced = 0;                              // events already read out
 
   // ------------------------------------------------------------ setup
   function start(opts) {
     s = E.newGame(opts);
-    selected = 'E1'; shownEnd = false;
+    selected = 'E1'; shownEnd = false; announced = 0; locateId = null;
     $('ff-seed').value = s.seed;
     closeReview();
     update();
@@ -36,8 +43,9 @@
   const FLOOR = { L: '#3a3226', K: '#3b3a2c', A: '#2f3340', B: '#2f3340', C: '#2f3340', H: '#383028', D: '#33302a', G: '#2c2c2c', T: '#2b3a3d', U: '#30302a' };
 
   function draw() {
-    frame++;
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    const now = performance.now();
+    frame = Math.floor(now * 0.06);               // 60 per second, whatever the real redraw rate
+    ctx.clearRect(0, 0, MAP_W, MAP_H);
     // yard and street
     for (let y = 0; y < E.H; y++) for (let x = 0; x < E.W; x++) {
       if (E.interior(x, y)) continue;
@@ -125,31 +133,97 @@
       ctx.beginPath(); ctx.arc(cx - 18, cy, 5, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = '#111'; ctx.font = '700 9px system-ui, sans-serif'; ctx.fillText('VIC', cx, cy + 3);
     });
-    // crews
-    const stack = {};
-    s.crews.forEach(c => {
-      if (c.out && !E.interior(c.x, c.y) && c.down === false && s.over === null && c.out) return;
-      const key = c.x + ',' + c.y, n = stack[key] = (stack[key] || 0) + 1;
-      const cx = c.x * CELL + 18 + (n - 1) * 16, cy = c.y * CELL + 40 - (n - 1) * 6;
-      if (c.id === selected) { ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(cx, cy, 16, 0, Math.PI * 2); ctx.stroke(); }
+    drawCrews(now);
+  }
+
+  // A crew that is out with EMS leaves the map while the incident is running.
+  function onMap(c) { return !(c.out && !E.interior(c.x, c.y) && !c.down && s.over === null); }
+  function drawCrews(now) {
+    const big = tokenScale, r = 13 * big;
+    const shown = s.crews.filter(onMap), stack = {}, placed = {};
+    shown.forEach(c => {
+      const key = c.x + ',' + c.y, mates = shown.filter(o => o.x === c.x && o.y === c.y).length;
+      const n = stack[key] = (stack[key] || 0) + 1;
+      // Spread a stack across the cell without spilling into the next one.
+      const step = mates > 1 ? Math.min(16, (CELL - 10 - 2 * r) / (mates - 1)) : 0;
+      placed[c.id] = [c.x * CELL + 5 + r + (n - 1) * step, c.y * CELL + 40 - (n - 1) * 6];
+    });
+    // The selected crew is drawn last, so it is always on top of a stack.
+    shown.filter(c => c.id !== selected).concat(shown.filter(c => c.id === selected)).forEach(c => {
+      const [cx, cy] = placed[c.id];
+      if (c.id === selected) {
+        ring(cx, cy, r + 3, '#111', 6 * big);
+        ring(cx, cy, r + 3, '#ffffff', 3 * big);
+      }
       ctx.fillStyle = c.out ? '#666' : ROLE[c.role].color;
-      ctx.beginPath(); ctx.arc(cx, cy, 13, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#111'; ctx.font = '700 10px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.fillText(c.id, cx, cy + 4);
+      ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#111'; ctx.font = '700 ' + 10 * big + 'px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.fillText(c.id, cx, cy + 4 * big);
       if (c.down && (reduce || frame % 30 < 20)) {
         ctx.strokeStyle = '#ff2020'; ctx.lineWidth = 3; line(cx - 12, cy - 12, cx + 12, cy + 12); line(cx + 12, cy - 12, cx - 12, cy + 12);
       }
       if (c.carrying) { ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(cx + 12, cy - 12, 5, 0, Math.PI * 2); ctx.fill(); }
-      if (c.lowAir && !reduce && frame % 20 < 10) { ctx.strokeStyle = '#ff2020'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(cx, cy, 19, 0, Math.PI * 2); ctx.stroke(); }
+      if (c.lowAir && (reduce || frame % 20 < 10)) ring(cx, cy, r + 6, '#ff2020', 2);
+      if (c.id === locateId && now < locateUntil) {
+        const grow = reduce ? 6 : 12 * Math.abs(Math.sin((locateUntil - now) / 220));
+        ring(cx, cy, r + 9 + grow, '#111', 8);
+        ring(cx, cy, r + 9 + grow, '#ffe27a', 5);
+      }
+    });
+    drawStackCounts(stack);
+  }
+  // On a small screen stacked markers overlap, so show how many crews are in the cell.
+  function drawStackCounts(stack) {
+    if (tokenScale < 1.2) return;
+    Object.keys(stack).forEach(key => {
+      if (stack[key] < 2) return;
+      const [x, y] = key.split(',').map(Number), cx = (x + 1) * CELL - 10, cy = (y + 1) * CELL - 12;
+      ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(cx, cy, 11, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#111'; ctx.font = '700 15px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.fillText('' + stack[key], cx, cy + 5);
     });
   }
+  function ring(x, y, r, color, width) { ctx.strokeStyle = color; ctx.lineWidth = width; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.stroke(); }
   function line(x1, y1, x2, y2) { ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); }
-  function loop() { draw(); if (!reduce) window.requestAnimationFrame(loop); }
+
+  // Redraw only when something changed. While fire, rollover or an alarm is on the
+  // map, keep a slow animation going; otherwise the page sits idle.
+  function animating() {
+    if (reduce) return false;
+    return performance.now() < locateUntil || s.hazard.some(row => row.indexOf(2) >= 0) ||
+      Object.keys(s.rooms).some(code => s.rooms[code].rollover) ||
+      s.crews.some(c => (c.down || c.lowAir) && onMap(c));
+  }
+  function requestDraw() {
+    if (raf || document.hidden) return;
+    raf = window.requestAnimationFrame(() => { raf = 0; draw(); schedule(); });
+  }
+  function schedule() {
+    window.clearTimeout(timer); timer = 0;
+    if (document.hidden) return;
+    const left = locateUntil - performance.now();
+    if (animating()) timer = window.setTimeout(requestDraw, FRAME_MS);
+    else if (left > 0) timer = window.setTimeout(requestDraw, left + 20);   // take the static highlight off again
+  }
+  function pauseDrawing() {
+    window.clearTimeout(timer); timer = 0;
+    if (raf) { window.cancelAnimationFrame(raf); raf = 0; }
+  }
+  // Match the canvas to the screen's real pixels. Taps are mapped from the CSS size, so they are unaffected.
+  function sizeCanvas() {
+    const css = canvas.clientWidth; if (!css) return;
+    const w = Math.min(2048, Math.round(css * (window.devicePixelRatio || 1))), h = Math.round(w * MAP_H / MAP_W);
+    tokenScale = Math.min(1.5, Math.max(1, 560 / css));   // bigger crew markers on small screens
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    ctx.setTransform(w / MAP_W, 0, 0, h / MAP_H, 0, 0);
+    draw(); schedule();
+  }
 
   // ------------------------------------------------------------ panels
   function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; }
 
   function renderCrews() {
-    const box = $('ff-crews'); box.textContent = '';
+    const box = $('ff-crews');
+    const had = box.contains(document.activeElement) ? document.activeElement.dataset.crew : null;
+    box.textContent = '';
     s.crews.forEach(c => {
       const b = el('button', 'ff-crew' + (c.id === selected ? ' is-on' : ''));
       b.type = 'button'; b.dataset.crew = c.id; b.setAttribute('aria-pressed', c.id === selected);
@@ -159,21 +233,23 @@
       t.appendChild(el('small', '', ROLE[c.role].label));
       b.appendChild(t);
       const st = el('span', 'ff-crew-s');
-      const status = c.out ? 'Out (EMS)' : c.down ? 'MAYDAY' : c.ap + ' AP';
-      st.appendChild(el('b', c.down ? 'ff-bad' : '', status));
+      st.appendChild(el('b', c.down ? 'ff-bad' : '', crewStatus(c)));
       const air = el('span', 'ff-air'); const fill = el('i');
       fill.style.width = Math.max(0, 100 * c.air / E.RULES.airFull) + '%';
       if (c.lowAir) fill.className = 'low';
       air.appendChild(fill); air.title = 'Air: ' + c.air + ' of ' + E.RULES.airFull; st.appendChild(air);
       b.appendChild(st);
       box.appendChild(b);
+      if (had === c.id) b.focus({ preventScroll: true });   // rebuilding the list must not lose keyboard focus
     });
     const a2 = s.secondAlarm;
     if (a2 && !a2.arrived) box.appendChild(el('p', 'ff-muted', 'Engine 3 (second alarm) is due at minute ' + a2.at + '. It takes over as RIC, then Engine 2 joins the search.'));
   }
 
   function renderActions() {
-    const box = $('ff-actions'); box.textContent = '';
+    const box = $('ff-actions');
+    if (box.contains(document.activeElement)) box.focus({ preventScroll: true });   // keep keyboard focus here through the rebuild
+    box.textContent = '';
     const c = s.crews.find(x => x.id === selected);
     const acts = E.legalActions(s, selected);
     if (s.over) { box.appendChild(el('p', 'ff-muted', 'The incident is over. Read the review, or start a new incident.')); return; }
@@ -186,6 +262,30 @@
       b.type = 'button'; b.dataset.act = i; box.appendChild(b);
     });
     box._acts = acts;
+  }
+
+  // What an arrow does: move if the crew can, otherwise work the door on that side.
+  function stepAction(dir) {
+    const acts = E.legalActions(s, selected);
+    return acts.find(q => q.type === 'move' && q.dir === dir) || acts.find(q => q.type === 'door' && q.dir === dir) || null;
+  }
+  function crew(id) { return s.crews.find(c => c.id === id); }
+  function crewStatus(c) { return c.out ? 'Out (EMS)' : c.down ? 'MAYDAY' : c.ap + ' AP'; }
+  const DIR_NAME = { N: 'North', E: 'East', S: 'South', W: 'West' };
+
+  function renderPad() {
+    const c = crew(selected);
+    $('ff-pad').querySelectorAll('[data-dir]').forEach(b => {
+      const a = stepAction(b.dataset.dir);
+      // aria-disabled, not disabled: a disabled button would drop keyboard focus.
+      b.setAttribute('aria-disabled', a ? 'false' : 'true');
+      b.setAttribute('aria-label', DIR_NAME[b.dataset.dir] + ': ' + (a ? a.label + ', ' + a.cost + ' AP' : 'not available'));
+      b.querySelector('small').textContent = a && a.type === 'door' ? 'Door' : '';
+    });
+    $('ff-pad-dot').style.background = ROLE[c.role].color;
+    $('ff-pad-name').textContent = c.name;
+    $('ff-pad-ap').textContent = crewStatus(c);
+    $('ff-pad-end').disabled = !!s.over;
   }
 
   function renderStatus() {
@@ -210,16 +310,42 @@
       li.appendChild(document.createTextNode(' ' + e.text));
       box.appendChild(li);
     });
-    const last = s.events[s.events.length - 1];
-    if (last) $('ff-live').textContent = last.text;
+    const fresh = s.events.slice(announced);
+    announced = s.events.length;
+    if (fresh.length) say(fresh.map(e => e.text).join(' '));
   }
+  function say(text) { $('ff-live').textContent = text; }
 
   function update() {
-    renderCrews(); renderActions(); renderStatus(); renderLog();
-    if (reduce) draw();
+    closeChooser(false);
+    renderCrews(); renderActions(); renderPad(); renderStatus(); renderLog();
+    requestDraw();
     if (s.over && !shownEnd) { shownEnd = true; showReview(); }
     try { localStorage.setItem(SAVE_KEY, JSON.stringify(s)); } catch (e) { /* storage off */ }
   }
+
+  // ------------------------------------------------------------ dialogs
+  let returnTo = null;
+  function openDialog(box, first) {
+    returnTo = document.activeElement;
+    box.hidden = false;
+    first.focus();
+  }
+  function closeDialog(box) {
+    if (box.hidden) return;
+    box.hidden = true;
+    const ok = returnTo && returnTo !== document.body && document.contains(returnTo) && !returnTo.disabled && returnTo.getClientRects().length;
+    (ok ? returnTo : canvas).focus({ preventScroll: true });
+    returnTo = null;
+  }
+  function trapTab(ev, box) {
+    const list = Array.from(box.querySelectorAll('a[href], button:not([disabled])'));
+    const first = list[0], last = list[list.length - 1], at = document.activeElement;
+    if (!box.contains(at) || (ev.shiftKey && at === first)) { ev.preventDefault(); (ev.shiftKey ? last : first).focus(); }
+    else if (!ev.shiftKey && at === last) { ev.preventDefault(); first.focus(); }
+  }
+  function openHelp() { closeChooser(false); openDialog($('ff-help'), $('ff-help-close')); }
+  function closeHelp() { closeDialog($('ff-help')); }
 
   // ------------------------------------------------------------ after-action review
   function showReview() {
@@ -232,14 +358,61 @@
     r.lessons.forEach(l => { const li = el('li'); li.appendChild(el('strong', '', l.topic + ': ')); li.appendChild(document.createTextNode(l.text)); ol.appendChild(li); });
     box.appendChild(ol);
     box.appendChild(el('p', 'ff-muted', 'This is a training game, not official guidance. Check every lesson with your instructor and your department\'s SOGs.'));
-    $('ff-review').hidden = false;
-    $('ff-review-close').focus();
+    openDialog($('ff-review'), $('ff-review-close'));
   }
-  function closeReview() { $('ff-review').hidden = true; }
+  function closeReview() { closeDialog($('ff-review')); }
+
+  // ------------------------------------------------------------ selecting and finding crews
+  function select(id) {
+    selected = id; update();
+    const c = crew(id);
+    say(c.name + ' selected, ' + crewStatus(c) + '.');
+  }
+  function locate(id) {
+    const c = crew(id);
+    if (!onMap(c)) return;
+    // On a phone the map may be scrolled away: bring the crew's cell back into view, and no further.
+    const r = canvas.getBoundingClientRect(), top = r.top + c.y * r.height / E.H, bottom = top + r.height / E.H;
+    const pad = $('ff-pad').getBoundingClientRect(), floor = pad.height ? pad.top : window.innerHeight;
+    const by = top < 8 ? top - 8 : bottom > floor - 8 ? bottom - floor + 8 : 0;
+    if (by) window.scrollBy({ top: by, behavior: reduce ? 'auto' : 'smooth' });
+    locateId = id; locateUntil = performance.now() + LOCATE_MS;
+    requestDraw();
+  }
+
+  // Several crews in one cell: list them, so nobody has to hit a 6-pixel target.
+  function openChooser(x, y, here) {
+    const box = $('ff-choose'); box.textContent = '';
+    here.forEach(c => {
+      const b = el('button', 'ff-btn' + (c.id === selected ? ' is-on' : ''));
+      b.type = 'button'; b.dataset.crew = c.id; b.setAttribute('aria-pressed', c.id === selected);
+      const dot = el('span', 'ff-dot'); dot.style.background = ROLE[c.role].color;
+      b.appendChild(dot); b.appendChild(el('span', '', c.name + ' · ' + crewStatus(c)));
+      box.appendChild(b);
+    });
+    box.hidden = false;
+    const cw = canvas.clientWidth / E.W, ch = canvas.clientHeight / E.H;
+    const left = Math.max(4, Math.min((x + 0.5) * cw - box.offsetWidth / 2, canvas.clientWidth - box.offsetWidth - 4));
+    const top = y < E.H / 2 ? (y + 1) * ch + 4 : y * ch - box.offsetHeight - 4;
+    box.style.left = left + 'px'; box.style.top = Math.max(4, top) + 'px';
+    (box.querySelector('.is-on') || box.firstChild).focus({ preventScroll: true });
+  }
+  function closeChooser(refocus) {
+    const box = $('ff-choose'); if (box.hidden) return;
+    const had = box.contains(document.activeElement);
+    box.hidden = true;
+    if (refocus || had) canvas.focus({ preventScroll: true });
+  }
 
   // ------------------------------------------------------------ input
   function doAct(a) {
     if (E.act(s, selected, a)) update();
+  }
+  function endTurn() {
+    if (s.over) return;
+    const before = s.events.length;
+    E.endTurn(s); update();
+    if (s.events.length === before) say('Minute ' + s.turn + '. No new reports.');
   }
   $('ff-actions').addEventListener('click', ev => {
     const b = ev.target.closest('[data-act]'); if (!b) return;
@@ -247,38 +420,62 @@
   });
   $('ff-crews').addEventListener('click', ev => {
     const b = ev.target.closest('[data-crew]'); if (!b) return;
-    selected = b.dataset.crew; update();
+    select(b.dataset.crew); locate(selected);
+  });
+  $('ff-choose').addEventListener('click', ev => {
+    const b = ev.target.closest('[data-crew]'); if (b) select(b.dataset.crew);
+  });
+  document.addEventListener('pointerdown', ev => {
+    if (!ev.target.closest('#ff-choose, #ff-map')) closeChooser(false);
+  });
+  $('ff-pad').addEventListener('click', ev => {
+    const b = ev.target.closest('[data-dir]'); if (!b || s.over) return;
+    const a = stepAction(b.dataset.dir);
+    if (a) doAct(a); else say(crew(selected).name + ' can\'t go ' + DIR_NAME[b.dataset.dir].toLowerCase() + '.');
   });
   canvas.addEventListener('click', ev => {
     if (!s || s.over) return;
+    if (!$('ff-choose').hidden) { closeChooser(true); return; }   // a tap outside the list only closes it
     const r = canvas.getBoundingClientRect();
     const x = Math.floor((ev.clientX - r.left) / r.width * E.W), y = Math.floor((ev.clientY - r.top) / r.height * E.H);
     const here = s.crews.filter(c => c.x === x && c.y === y && !c.out);
-    if (here.length) {
-      const i = here.findIndex(c => c.id === selected);
-      selected = here[(i + 1) % here.length].id; update(); return;
-    }
-    const c = s.crews.find(q => q.id === selected);
+    if (here.length > 1) { openChooser(x, y, here); return; }
+    if (here.length) { select(here[0].id); return; }
+    const c = crew(selected);
     const d = E.DIRS.find(q => c.x + q.dx === x && c.y + q.dy === y);
     if (!d) return;
-    const acts = E.legalActions(s, selected);
-    const a = acts.find(q => q.type === 'move' && q.dir === d.k) || acts.find(q => q.type === 'door' && q.dir === d.k) ||
-      acts.find(q => q.type === 'water' && q.dir === d.k);
+    const a = stepAction(d.k) || E.legalActions(s, selected).find(q => q.type === 'water' && q.dir === d.k);
     if (a) doAct(a);
   });
   document.addEventListener('keydown', ev => {
-    if (!s || ev.target.closest('input, select, textarea')) return;
-    if (!$('ff-review').hidden) { if (ev.key === 'Escape') closeReview(); return; }
+    if (!s) return;
+    const dialog = [$('ff-help'), $('ff-review')].find(b => !b.hidden);
+    if (dialog) {
+      if (ev.key === 'Escape') { ev.preventDefault(); closeDialog(dialog); }
+      else if (ev.key === 'Tab') trapTab(ev, dialog);
+      return;
+    }
+    if (ev.key === 'Escape') { closeChooser(true); return; }
+    if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.target.closest('input, select, textarea')) return;   // leave browser shortcuts alone
+    if (ev.key === '?') { ev.preventDefault(); openHelp(); return; }
     const map = { ArrowUp: 'N', ArrowRight: 'E', ArrowDown: 'S', ArrowLeft: 'W', w: 'N', d: 'E', s: 'S', a: 'W' };
     const k = ev.key.length === 1 ? ev.key.toLowerCase() : ev.key;
     if (map[k] && document.activeElement && document.activeElement.closest('.ff-game')) {
-      const acts = E.legalActions(s, selected);
-      const a = acts.find(q => q.type === 'move' && q.dir === map[k]) || acts.find(q => q.type === 'door' && q.dir === map[k]);
+      const a = stepAction(map[k]);
       if (a) { ev.preventDefault(); doAct(a); }
-    } else if (/^[1-4]$/.test(k) && s.crews[+k - 1]) { selected = s.crews[+k - 1].id; update(); }
-    else if (k === 'e' && !s.over) { E.endTurn(s); update(); }
+    } else if (/^[1-4]$/.test(k) && s.crews[+k - 1]) select(s.crews[+k - 1].id);
+    else if (k === 'e') endTurn();
   });
-  $('ff-end').addEventListener('click', () => { E.endTurn(s); update(); });
+  $('ff-end').addEventListener('click', endTurn);
+  $('ff-pad-end').addEventListener('click', endTurn);
+  $('ff-help-open').addEventListener('click', openHelp);
+  $('ff-pad-help').addEventListener('click', openHelp);
+  $('ff-help-close').addEventListener('click', closeHelp);
+  $('ff-help').addEventListener('click', ev => { if (ev.target === $('ff-help')) closeHelp(); });
+  $('ff-pad-toggle').addEventListener('click', () => {
+    const on = $('ff-pad').classList.toggle('is-on');
+    $('ff-pad-toggle').setAttribute('aria-pressed', on);
+  });
   $('ff-auto').addEventListener('click', () => { E.autoTurn(s, 'coordinated'); update(); });
   $('ff-allclear').addEventListener('click', () => { if (E.declareAllClear(s)) update(); });
   $('ff-new').addEventListener('click', () => start(opts()));
@@ -298,10 +495,22 @@
     if (navigator.clipboard) navigator.clipboard.writeText(txt).then(() => { $('ff-live').textContent = 'Game state copied for an AI reviewer.'; }, () => {});
   });
 
+  // ------------------------------------------------------------ screen and motion changes
+  document.addEventListener('visibilitychange', () => { if (document.hidden) pauseDrawing(); else requestDraw(); });
+  if (motion) {
+    const changed = () => { reduce = motion.matches; requestDraw(); };
+    if (motion.addEventListener) motion.addEventListener('change', changed); else motion.addListener(changed);
+  }
+  window.addEventListener('resize', () => { closeChooser(false); sizeCanvas(); });
+  if (window.ResizeObserver) new ResizeObserver(sizeCanvas).observe(canvas);
+
   // ------------------------------------------------------------ start
+  // The help overlay shows the same map key as the page, which phones hide to save space.
+  const key = $('ff-legend').cloneNode(true);
+  key.removeAttribute('id'); key.removeAttribute('aria-hidden'); $('ff-help-legend').appendChild(key);
   let saved = null;
   try { saved = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null'); } catch (e) { saved = null; }
-  if (saved && saved.version === 2 && !saved.over && saved.edges) { s = saved; $('ff-seed').value = s.seed; update(); }
+  if (saved && saved.version === 2 && !saved.over && saved.edges) { s = saved; announced = Math.max(0, s.events.length - 1); $('ff-seed').value = s.seed; update(); }
   else start({});
-  loop();
+  sizeCanvas();
 }());

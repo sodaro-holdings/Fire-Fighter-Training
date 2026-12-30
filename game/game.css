@@ -68,3 +68,89 @@
 .ff-review-box li { margin:4px 0; }
 .ff-note { font-size:12px; color:var(--ff-muted); margin-top:12px; }
 .ff-note a { color:#ffb199; }
+
+/* ---- Phone pass: help, crew chooser, move pad, touch sizes ---- */
+.ff-tools { display:flex; gap:8px; margin-right:auto; }
+.ff-help-btn { min-width:36px; font-weight:700; }
+.ff-mapbox { position:relative; }
+#ff-map { aspect-ratio:5 / 4; }
+.ff-act, .ff-btn, .ff-crew, .ff-pad-b { touch-action:manipulation; }
+.ff-act, .ff-btn, .ff-crew, .ff-row input, .ff-row select { scroll-margin-bottom:130px; }
+.ff-actions:focus { outline:none; }
+.ff-actions:focus-visible { outline:2px solid #ffd23c; outline-offset:4px; border-radius:4px; }
+
+.ff-choose { position:absolute; z-index:5; display:grid; gap:4px; padding:6px; background:var(--ff-panel); border:1px solid #5a6573; border-radius:10px; box-shadow:0 6px 20px rgba(0,0,0,.6); }
+.ff-choose[hidden] { display:none; }
+.ff-choose .ff-btn { display:flex; gap:8px; align-items:center; min-height:44px; white-space:nowrap; text-align:left; }
+.ff-choose .is-on { border-color:#fff; box-shadow:0 0 0 1px #fff inset; }
+
+.ff-pad { display:none; position:sticky; bottom:0; z-index:10; gap:12px; justify-content:space-between; width:fit-content; margin:12px 0 0 auto; padding:8px; background:var(--ff-panel); border:1px solid #3a434f; border-radius:12px; box-shadow:0 -4px 16px rgba(0,0,0,.5); }
+.ff-pad.is-on { display:flex; }
+.ff-pad-keys { display:grid; grid-template-columns:repeat(3, 52px); grid-template-rows:repeat(2, 48px); gap:4px; }
+.ff-pad-n { grid-area:1 / 2; } .ff-pad-w { grid-area:2 / 1; } .ff-pad-s { grid-area:2 / 2; } .ff-pad-e { grid-area:2 / 3; }
+.ff-pad-b { display:flex; flex-direction:column; align-items:center; justify-content:center; padding:0; background:#2d3642; color:var(--ff-text); border:1px solid #4a5666; border-radius:8px; font:inherit; font-size:18px; line-height:1.1; cursor:pointer; user-select:none; -webkit-user-select:none; }
+.ff-pad-b small { font-size:11px; font-weight:600; color:#ffd23c; }
+.ff-pad-b small:empty { display:none; }
+.ff-pad-b:active { background:#465364; }
+.ff-pad-b[aria-disabled="true"] { opacity:.4; cursor:not-allowed; }
+.ff-pad-b:focus-visible { outline:3px solid #ffd23c; outline-offset:1px; }
+.ff-pad-side { display:grid; grid-template-columns:1fr 44px; grid-template-rows:repeat(2, 48px); gap:4px 6px; min-width:150px; align-items:center; }
+.ff-pad-who { display:flex; gap:7px; align-items:center; margin:0; font-size:13px; line-height:1.25; }
+.ff-pad-who strong { display:block; }
+.ff-pad-side .ff-btn { min-height:44px; }
+.ff-pad-side .primary { grid-column:1 / 3; height:48px; font-weight:600; }
+
+.ff-help-top { display:flex; justify-content:space-between; align-items:center; gap:10px; position:sticky; top:-18px; margin:-18px 0 6px; padding:12px 0 8px; background:var(--ff-panel); }
+#ff-help h2 { font-size:20px; margin:0; }
+#ff-help h3 { font-size:15px; margin:14px 0 6px; }
+.ff-keys { margin:0; }
+.ff-keys div { padding:6px 0; border-bottom:1px solid var(--ff-line); }
+.ff-keys dt { font-weight:600; }
+.ff-keys dd { margin:0; color:#c6cdd5; }
+.ff-keys kbd { display:inline-block; min-width:20px; padding:0 5px; text-align:center; background:#0f1216; border:1px solid #4a5666; border-radius:4px; font:12px/1.5 ui-monospace, Menlo, monospace; }
+.ff-review-box { overscroll-behavior:contain; }
+
+@media (pointer:coarse), (max-width:900px) {
+  .ff-pad { display:flex; }
+  .ff-pad-toggle { display:none; }
+  .ff-act, .ff-btn, .ff-crew, .ff-row input, .ff-row select { min-height:44px; }
+  .ff-act, .ff-help-btn { min-width:44px; }
+  .ff-row input, .ff-row select { font-size:16px; }   /* under 16px, iPhones zoom the page on focus */
+}
+@media (max-width:600px) {
+  .ff-wrap { padding:8px; }
+  .ff-top { margin-bottom:8px; gap:4px 10px; }
+  .ff-tools { margin:0; }
+  .ff-top p { font-size:13px; margin:0; }
+  .ff-panel { padding:8px; }
+  .ff-mapbox + .ff-legend { display:none; }           /* the same key is in the help overlay */
+  .ff-stats { grid-template-columns:repeat(3, minmax(0, 1fr)); gap:4px; margin-top:6px; }
+  .ff-stat { padding:3px 6px; }
+  .ff-stat span { font-size:10px; letter-spacing:0; }
+  .ff-crews { grid-template-columns:repeat(2, minmax(0, 1fr)); }
+  .ff-crews > p { grid-column:1 / 3; font-size:13px; }
+  .ff-crew { padding:6px 8px; gap:7px; }
+  .ff-crew-t small { font-size:11px; line-height:1.2; }
+  .ff-crew-s { min-width:44px; }
+  .ff-air { width:44px; }
+  .ff-pad { width:auto; }
+  .ff-pad-side { flex:1; max-width:220px; }
+}
+@media (max-width:350px) {
+  .ff-pad { gap:8px; }
+  .ff-pad-keys { grid-template-columns:repeat(3, 46px); }
+  .ff-pad-side { min-width:0; gap:4px; }
+  .ff-pad-who { gap:5px; font-size:12px; }
+  .ff-crew { gap:5px; padding:6px; }
+  .ff-crew-t { min-width:0; }
+}
+/* Phone held sideways: keep the map on screen and the pad to one row. */
+@media (max-height:500px) and (orientation:landscape) {
+  .ff-grid { grid-template-columns:minmax(0, 1.2fr) minmax(250px, 1fr); }
+  .ff-mapbox { max-width:calc((100vh - 84px) * 1.25); margin:0 auto; }
+  .ff-pad { padding:4px; }
+  .ff-pad-keys { grid-template-columns:repeat(4, 52px); grid-template-rows:44px; }
+  .ff-pad-w { grid-area:1 / 1; } .ff-pad-n { grid-area:1 / 2; } .ff-pad-s { grid-area:1 / 3; } .ff-pad-e { grid-area:1 / 4; }
+  .ff-pad-side { grid-template-columns:auto 44px 110px; grid-template-rows:44px; }
+  .ff-pad-side .primary { grid-column:auto; height:44px; }
+}
