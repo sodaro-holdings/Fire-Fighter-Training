@@ -18,8 +18,6 @@
   'use strict';
 
   // ---------------------------------------------------------------- constants
-  const W = 10, H = 8;                 // grid including a one-cell yard around the house
-
   // Tunable rules. Anything marked "verify" in docs/game-rules.md is a training
   // assumption, not a fire-service fact, until an instructor checks it.
   const RULES = {
@@ -35,53 +33,219 @@
     windowFails: 3,        // turns of fire before a window fails
     preburn: 3,            // fire phases before the first crew arrives
     secondAlarmAt: 8,      // minute the second-alarm engine arrives and takes over RIC (game assumption)
+    smokeSpread: 0.6,      // chance each turn that fire fills a clear area next to it with smoke
+    smokeDrift: 0.3,       // chance each turn that smoke drifts into a clear area next to it
+    igniteBase: 0.16,      // chance each turn that smoke next to fire ignites...
+    ignitePerVent: 0.07,   // ...plus this for every opening to the outside...
+    igniteMax: 0.45,       // ...up to this
+    // Stairs (game assumptions). Heat and smoke rise, so up is fast and down is slow.
+    stairCost: 2,          // actions to climb or come down one flight
+    stairSmokeUp: 0.9,     // chance each turn that smoke or fire below puts smoke at the top of the stairs
+    stairSmokeDown: 0.1,   // the same, going down
+    stairIgniteUp: 1.5,    // multiplies the ignition chance going up
+    stairIgniteDown: 0.5,  // multiplies the ignition chance going down
   };
 
-  // Single-story ranch home. Rows y = 1..6, columns x = 1..8.
-  const LAYOUT = [
-    'LLKKAABB',
-    'LLKKAABB',
-    'HHHHHHHH',
-    'DDGGTTCC',
-    'DDGGTTCC',
-    'DDGGUUCC',
-  ];
-  const ROOM_NAMES = {
-    L: 'Living room', K: 'Kitchen', A: 'Bedroom 1', B: 'Bedroom 2', H: 'Hallway',
-    D: 'Den', G: 'Garage', T: 'Bathroom', C: 'Bedroom 3', U: 'Utility room',
-  };
-  // Openings without a door (archways): living room to kitchen and to the hallway.
-  const OPENINGS = [[2, 1, 3, 1], [2, 2, 3, 2], [1, 2, 1, 3], [2, 2, 2, 3]];
-  const INTERIOR_DOORS = [
-    [3, 2, 3, 3], // kitchen - hallway
-    [5, 2, 5, 3], // bedroom 1
-    [7, 2, 7, 3], // bedroom 2
-    [1, 3, 1, 4], // den
-    [3, 3, 3, 4], // garage - hallway
-    [5, 3, 5, 4], // bathroom
-    [7, 3, 7, 4], // bedroom 3
-    [4, 6, 5, 6], // garage - utility room
-  ];
-  // Side A is the street side (top). Facing the house from the street, B is on the
+  // ---------------------------------------------------------------- buildings
+  // Everything the rules need to know about a building lives in its layout.
+  //   map       the whole grid, one string per row. A letter is a room, '.' is ground
+  //             outside, and a space is nothing (the air around an upper floor).
+  //   floors    each floor is a block of columns in that one grid (x = first column,
+  //             w = width), lowest floor first. The screen may draw them anywhere.
+  //   stairs    [x, y, x, y]: the bottom and the top of a flight. The two cells act as neighbors.
+  //   openings  archways between rooms, with no door
+  //   doors     interior doors, named after the room they lead to unless a name is given
+  //   exterior  outside doors and windows. a = inside cell, b = outside cell.
+  //             On an upper floor b is a space, so nobody can use that window to get in or out.
+  //   likely    rooms where occupants are most often placed; others = the rest
+  //   origins   rooms where the fire can start; sides = what dispatch calls that side
+  //   rules     RULES values that differ in this building
+  // Side A is the street side (top). Facing the building from the street, B is on the
   // left (the right edge of the map), C is the rear and D is on the right.
-  const EXTERIOR = [
-    { a: [1, 1], b: [1, 0], kind: 'door', name: 'Front door', side: 'A', locked: true },
-    { a: [4, 1], b: [4, 0], kind: 'door', name: 'Kitchen door', side: 'A' },
-    { a: [6, 6], b: [6, 7], kind: 'door', name: 'Back door', side: 'C' },
-    { a: [3, 6], b: [3, 7], kind: 'door', name: 'Garage door', side: 'C', heavy: true },
-    { a: [5, 1], b: [5, 0], kind: 'window', name: 'Bedroom 1 window', side: 'A' },
-    { a: [8, 1], b: [9, 1], kind: 'window', name: 'Bedroom 2 window', side: 'B' },
-    { a: [8, 5], b: [9, 5], kind: 'window', name: 'Bedroom 3 window', side: 'B' },
-    { a: [1, 5], b: [0, 5], kind: 'window', name: 'Den window', side: 'D' },
-  ];
+  // Rows and lists are read in order when the game rolls dice: reordering them changes every seed.
+  const LAYOUTS = {
+    ranch: {
+      name: 'Ranch home', about: 'single-story ranch home',
+      map: [
+        '..........',
+        '.LLKKAABB.',
+        '.LLKKAABB.',
+        '.HHHHHHHH.',
+        '.DDGGTTCC.',
+        '.DDGGTTCC.',
+        '.DDGGUUCC.',
+        '..........',
+      ],
+      floors: [{ name: 'Ground floor', x: 0, w: 10 }],
+      stairs: [],
+      rooms: {
+        L: 'Living room', K: 'Kitchen', A: 'Bedroom 1', B: 'Bedroom 2', H: 'Hallway',
+        D: 'Den', G: 'Garage', T: 'Bathroom', C: 'Bedroom 3', U: 'Utility room',
+      },
+      hall: ['H'],
+      openings: [[2, 1, 3, 1], [2, 2, 3, 2], [1, 2, 1, 3], [2, 2, 2, 3]],
+      doors: [
+        [3, 2, 3, 3], // kitchen - hallway
+        [5, 2, 5, 3], // bedroom 1
+        [7, 2, 7, 3], // bedroom 2
+        [1, 3, 1, 4], // den
+        [3, 3, 3, 4], // garage - hallway
+        [5, 3, 5, 4], // bathroom
+        [7, 3, 7, 4], // bedroom 3
+        [4, 6, 5, 6], // garage - utility room
+      ],
+      exterior: [
+        { a: [1, 1], b: [1, 0], kind: 'door', name: 'Front door', side: 'A', locked: true },
+        { a: [4, 1], b: [4, 0], kind: 'door', name: 'Kitchen door', side: 'A' },
+        { a: [6, 6], b: [6, 7], kind: 'door', name: 'Back door', side: 'C' },
+        { a: [3, 6], b: [3, 7], kind: 'door', name: 'Garage door', side: 'C', heavy: true },
+        { a: [5, 1], b: [5, 0], kind: 'window', name: 'Bedroom 1 window', side: 'A' },
+        { a: [8, 1], b: [9, 1], kind: 'window', name: 'Bedroom 2 window', side: 'B' },
+        { a: [8, 5], b: [9, 5], kind: 'window', name: 'Bedroom 3 window', side: 'B' },
+        { a: [1, 5], b: [0, 5], kind: 'window', name: 'Den window', side: 'D' },
+      ],
+      staging: { E1: [2, 0], L1: [3, 0], E2: [1, 0], E3: [0, 0] },
+      likely: ['A', 'B', 'C'], others: ['L', 'K', 'H', 'D', 'T', 'U'],
+      origins: ['K', 'A', 'B', 'C', 'D', 'G', 'L'],
+      sides: { L: 'A', K: 'A', A: 'A', B: 'B', C: 'B', D: 'D', G: 'C' },
+      harder: 'a fire in the garage',
+      rules: {},
+    },
+
+    // Single-wide: one hallway along the rear wall, bedrooms at both ends and both
+    // outside doors on the street side. The bedroom windows are the short way in.
+    mobile: {
+      name: 'Mobile home', about: 'single-wide mobile home',
+      map: [
+        '................',
+        '.AAATLLLKKCCBBB.',
+        '.AAATLLLKKCCBBB.',
+        '.AAATLLLKKCCBBB.',
+        '.WWATLLLKKCCBUU.',
+        '.WWHHHHHHHHHHUU.',
+        '................',
+      ],
+      floors: [{ name: 'Ground floor', x: 0, w: 16 }],
+      stairs: [],
+      rooms: {
+        A: 'Bedroom 1', W: 'Master bath', T: 'Hall bath', L: 'Living room', K: 'Kitchen',
+        C: 'Bedroom 3', B: 'Bedroom 2', U: 'Utility room', H: 'Hallway',
+      },
+      hall: ['H'],
+      openings: [[7, 1, 8, 1], [7, 2, 8, 2], [7, 3, 8, 3], [5, 4, 5, 5], [6, 4, 6, 5], [7, 4, 7, 5]],
+      doors: [
+        [3, 4, 3, 5],   // bedroom 1
+        [2, 3, 2, 4, 'Master bath door'],
+        [4, 4, 4, 5],   // hall bath
+        [10, 4, 10, 5], // bedroom 3
+        [12, 4, 12, 5], // bedroom 2
+        [12, 5, 13, 5], // utility room
+      ],
+      exterior: [
+        { a: [6, 1], b: [6, 0], kind: 'door', name: 'Front door', side: 'A', locked: true },
+        { a: [9, 1], b: [9, 0], kind: 'door', name: 'Kitchen door', side: 'A' },
+        { a: [5, 1], b: [5, 0], kind: 'window', name: 'Living room window', side: 'A' },
+        { a: [10, 1], b: [10, 0], kind: 'window', name: 'Bedroom 3 window', side: 'A' },
+        { a: [14, 3], b: [15, 3], kind: 'window', name: 'Bedroom 2 window', side: 'B' },
+        { a: [1, 3], b: [0, 3], kind: 'window', name: 'Bedroom 1 window', side: 'D' },
+      ],
+      staging: { E1: [7, 0], L1: [8, 0], E2: [6, 0], E3: [4, 0] },
+      likely: ['A', 'B', 'C'], others: ['L', 'K', 'H', 'T', 'U', 'W'],
+      origins: ['K', 'L', 'A', 'B', 'C', 'U'],
+      sides: { K: 'A', L: 'A', A: 'D', B: 'B', C: 'A', U: 'B' },
+      harder: 'a fire in the living room, between the two bedroom ends',
+      // Lighter construction and a heavier fire load for its size: all game assumptions.
+      rules: { smokeSpread: 0.7, smokeDrift: 0.4, igniteBase: 0.22, igniteMax: 0.55, doorBurnThrough: 3, windowFails: 2, collapseAt: 130 },
+    },
+
+    // Two floors joined by one open stairwell in the middle of the house. The bedrooms are upstairs.
+    twostory: {
+      name: 'Two-story home', about: 'two-story home',
+      map: [
+        '.........         ',
+        '.LLLHDDD. AAAJBBB ',
+        '.LLLHDDD. AAAJBBB ',
+        '.LLLHKKK. AAAJPPP ',
+        '.FFFHKKK. CCCJEEE ',
+        '.FFFTKKK. CCCJEEE ',
+        '.........         ',
+      ],
+      floors: [{ name: 'First floor', x: 0, w: 9 }, { name: 'Second floor', x: 9, w: 9, say: ' on the second floor' }],
+      stairs: [[4, 3, 13, 3]],
+      rooms: {
+        L: 'Living room', H: 'Front hall', D: 'Dining room', K: 'Kitchen', F: 'Family room', T: 'Half bath',
+        A: 'Bedroom 1', J: 'Upstairs hall', B: 'Bedroom 2', P: 'Upstairs bath', C: 'Bedroom 3', E: 'Bedroom 4',
+      },
+      hall: ['H', 'J'],
+      openings: [[3, 2, 4, 2], [4, 2, 5, 2], [6, 2, 6, 3], [2, 3, 2, 4]],
+      doors: [
+        [4, 4, 5, 4],     // kitchen - front hall
+        [3, 4, 4, 4],     // family room - front hall
+        [4, 4, 4, 5],     // half bath
+        [12, 2, 13, 2],   // bedroom 1
+        [13, 2, 14, 2],   // bedroom 2
+        [13, 3, 14, 3],   // upstairs bath
+        [12, 4, 13, 4],   // bedroom 3
+        [13, 4, 14, 4],   // bedroom 4
+      ],
+      exterior: [
+        { a: [4, 1], b: [4, 0], kind: 'door', name: 'Front door', side: 'A', locked: true },
+        { a: [6, 5], b: [6, 6], kind: 'door', name: 'Back door', side: 'C' },
+        { a: [2, 1], b: [2, 0], kind: 'window', name: 'Living room window', side: 'A' },
+        { a: [7, 1], b: [8, 1], kind: 'window', name: 'Dining room window', side: 'B' },
+        { a: [7, 4], b: [8, 4], kind: 'window', name: 'Kitchen window', side: 'B' },
+        { a: [1, 5], b: [0, 5], kind: 'window', name: 'Family room window', side: 'D' },
+        { a: [10, 2], b: [9, 2], kind: 'window', name: 'Bedroom 1 window', side: 'D' },
+        { a: [16, 1], b: [17, 1], kind: 'window', name: 'Bedroom 2 window', side: 'B' },
+        { a: [10, 5], b: [9, 5], kind: 'window', name: 'Bedroom 3 window', side: 'D' },
+        { a: [16, 5], b: [17, 5], kind: 'window', name: 'Bedroom 4 window', side: 'B' },
+      ],
+      staging: { E1: [4, 0], L1: [5, 0], E2: [3, 0], E3: [1, 0] },
+      likely: ['A', 'B', 'C', 'E'], others: ['L', 'D', 'K', 'F', 'H', 'T', 'J', 'P'],
+      origins: ['K', 'L', 'D', 'F', 'A', 'B', 'C', 'E'],
+      sides: { K: 'B', L: 'A', D: 'A', F: 'D', A: 'D', B: 'B', C: 'D', E: 'B' },
+      harder: 'a fire on the first floor with everyone upstairs',
+      rules: {},
+    },
+  };
+
   const DIRS = [
     { k: 'N', dx: 0, dy: -1, name: 'north' },
     { k: 'E', dx: 1, dy: 0, name: 'east' },
     { k: 'S', dx: 0, dy: 1, name: 'south' },
     { k: 'W', dx: -1, dy: 0, name: 'west' },
   ];
-  const DIR = {};
-  DIRS.forEach(d => { DIR[d.k] = d; });
+  // Stairs work like two more directions, but only from the cells at each end of a flight.
+  const UP = { k: 'UP', name: 'up the stairs', rise: 1 }, DOWN = { k: 'DOWN', name: 'down the stairs', rise: -1 };
+
+  // Work out once per building what the rules look up all the time.
+  function prepare(id, L) {
+    L.id = id;
+    L.W = L.map[0].length; L.H = L.map.length;
+    L.cells = L.map.map(row => row.split('').map(ch => (L.rooms[ch] ? ch : null)));
+    L.roomCells = {}; L.total = 0; L.interior = [];
+    Object.keys(L.rooms).forEach(code => { L.roomCells[code] = []; });
+    L.near = L.map.map(row => row.split('').map(() => []));
+    for (let y = 0; y < L.H; y++) for (let x = 0; x < L.W; x++) {
+      if (L.map[y][x] === ' ') continue;
+      const code = L.cells[y][x];
+      if (code) { L.roomCells[code].push([x, y]); L.interior.push([x, y]); L.total++; }
+      for (const d of DIRS) {
+        const nx = x + d.dx, ny = y + d.dy;
+        if (nx < 0 || nx >= L.W || ny < 0 || ny >= L.H || L.map[ny][nx] === ' ') continue;
+        L.near[y][x].push({ k: d.k, name: d.name, rise: 0, x: nx, y: ny, key: ekey(x, y, nx, ny) });
+      }
+    }
+    L.stairs.forEach(([ax, ay, bx, by]) => {
+      const key = ekey(ax, ay, bx, by);
+      L.near[ay][ax].push({ k: UP.k, name: UP.name, rise: 1, x: bx, y: by, key: key });
+      L.near[by][bx].push({ k: DOWN.k, name: DOWN.name, rise: -1, x: ax, y: ay, key: key });
+    });
+    L.allRules = Object.assign({}, RULES, L.rules);
+  }
+  Object.keys(LAYOUTS).forEach(id => prepare(id, LAYOUTS[id]));
+
+  const SAVE_VERSION = 3;   // bump this, and SAVE_KEY in ui.js, whenever the state changes shape
 
   const OUTCOMES = {
     controlled: { label: 'Fire under control', success: true },
@@ -101,10 +265,17 @@
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   }
   function pick(s, list) { return list[Math.floor(rand(s) * list.length)]; }
-  function grid(v) { const g = []; for (let y = 0; y < H; y++) { g.push(new Array(W).fill(v)); } return g; }
-  function inBounds(x, y) { return x >= 0 && x < W && y >= 0 && y < H; }
-  function interior(x, y) { return x >= 1 && x <= 8 && y >= 1 && y <= 6; }
-  function room(x, y) { return interior(x, y) ? LAYOUT[y - 1][x - 1] : null; }
+  function hasLayout(id) { return Object.prototype.hasOwnProperty.call(LAYOUTS, id); }
+  function layoutOf(s) { return LAYOUTS[s.layout]; }
+  function rulesFor(s) { return layoutOf(s).allRules; }
+  function roomName(s, code) { return layoutOf(s).rooms[code]; }
+  function floorOf(s, x) { return layoutOf(s).floors.findIndex(f => x >= f.x && x < f.x + f.w); }
+  function grid(L, v) { return L.map.map(() => new Array(L.W).fill(v)); }
+  function room(s, x, y) { const row = layoutOf(s).cells[y]; return (row && row[x]) || null; }
+  function interior(s, x, y) { return room(s, x, y) !== null; }
+  function roomCells(s, code) { return layoutOf(s).roomCells[code]; }
+  // The cells next to this one, stairs included: { k: direction, name, rise, x, y, key: edge key }.
+  function near(s, x, y) { return layoutOf(s).near[y][x]; }
   function ekey(x1, y1, x2, y2) {
     return (y1 < y2 || (y1 === y2 && x1 < x2))
       ? x1 + ',' + y1 + '|' + x2 + ',' + y2
@@ -112,57 +283,58 @@
   }
   function parseKey(k) { return k.split('|').map(p => p.split(',').map(Number)); }
   function edgeAt(s, x1, y1, x2, y2) { return s.edges[ekey(x1, y1, x2, y2)]; }
-  function canPass(e) { return !!e && (e.kind === 'open' || (e.kind === 'door' && e.open) || e.kind === 'window'); }
+  function canPass(e) { return !!e && !e.upper && (e.kind === 'open' || (e.kind === 'door' && e.open) || e.kind === 'window'); }
   function spreads(e) { return !!e && (e.kind === 'open' || (e.kind === 'door' && e.open) || (e.kind === 'window' && e.broken)); }
-  function roomCells(code) {
-    const out = [];
-    for (let y = 1; y <= 6; y++) for (let x = 1; x <= 8; x++) if (room(x, y) === code) out.push([x, y]);
-    return out;
-  }
   function crewById(s, id) { return s.crews.find(c => c.id === id); }
   function lname(n) { return n.charAt(0).toLowerCase() + n.slice(1); }
   function log(s, type, text) { s.events.push({ turn: s.turn, type: type, text: text }); }
 
   function buildEdges(s) {
-    const edges = {};
+    const L = layoutOf(s), edges = {};
     const opening = {}, door = {}, ext = {};
-    OPENINGS.forEach(p => { opening[ekey(p[0], p[1], p[2], p[3])] = true; });
-    INTERIOR_DOORS.forEach(p => { door[ekey(p[0], p[1], p[2], p[3])] = p; });
-    EXTERIOR.forEach(e => { ext[ekey(e.a[0], e.a[1], e.b[0], e.b[1])] = e; });
-    for (let y = 0; y < H; y++) {
-      for (let x = 0; x < W; x++) {
+    L.openings.forEach(p => { opening[ekey(p[0], p[1], p[2], p[3])] = true; });
+    L.doors.forEach(p => { door[ekey(p[0], p[1], p[2], p[3])] = p; });
+    L.exterior.forEach(e => { ext[ekey(e.a[0], e.a[1], e.b[0], e.b[1])] = e; });
+    for (let y = 0; y < L.H; y++) {
+      for (let x = 0; x < L.W; x++) {
         for (const [dx, dy] of [[1, 0], [0, 1]]) {
           const nx = x + dx, ny = y + dy;
-          if (!inBounds(nx, ny)) continue;
+          if (nx >= L.W || ny >= L.H) continue;
           const k = ekey(x, y, nx, ny);
-          const ia = interior(x, y), ib = interior(nx, ny);
+          const ra = room(s, x, y), rb = room(s, nx, ny);
+          const air = L.map[y][x] === ' ' || L.map[ny][nx] === ' ';
           let e;
-          if (!ia && !ib) e = { kind: 'open', yard: true };
-          else if (ia && ib) {
-            if (room(x, y) === room(nx, ny) || opening[k]) e = { kind: 'open' };
+          if (!ra && !rb) {
+            if (air) continue;
+            e = { kind: 'open', yard: true };
+          } else if (ra && rb) {
+            if (ra === rb || opening[k]) e = { kind: 'open' };
             else if (door[k]) {
-              const ra = room(x, y), rb = room(nx, ny);
-              const named = ra === 'H' ? rb : ra;
-              e = { kind: 'door', open: rand(s) < 0.6, name: ROOM_NAMES[named] + ' door' };
+              const named = L.hall.indexOf(ra) >= 0 ? rb : ra;
+              e = { kind: 'door', open: rand(s) < 0.6, name: door[k][4] || L.rooms[named] + ' door' };
             } else e = { kind: 'wall' };
           } else {
             const d = ext[k];
             if (!d) e = { kind: 'wall', exterior: true };
             else if (d.kind === 'door') {
               e = { kind: 'door', open: false, exterior: true, name: d.name, side: d.side, locked: !!d.locked, heavy: !!d.heavy };
-            } else e = { kind: 'window', broken: false, exterior: true, name: d.name, side: d.side };
+            } else {
+              e = { kind: 'window', broken: false, exterior: true, name: d.name, side: d.side };
+              if (air) e.upper = true;   // lets air in and smoke out, but there's no ground to stand on
+            }
           }
           e.fireTurns = 0;
           edges[k] = e;
         }
       }
     }
+    L.stairs.forEach(p => { edges[ekey(p[0], p[1], p[2], p[3])] = { kind: 'open', stairs: true, fireTurns: 0 }; });
     return edges;
   }
 
   function countHaz(s, h) {
     let n = 0;
-    for (let y = 1; y <= 6; y++) for (let x = 1; x <= 8; x++) if (s.hazard[y][x] === h) n++;
+    for (const [x, y] of layoutOf(s).interior) if (s.hazard[y][x] === h) n++;
     return n;
   }
   function countVents(s) {
@@ -172,17 +344,17 @@
   }
   function searchProgress(s) {
     let done = 0;
-    for (let y = 1; y <= 6; y++) for (let x = 1; x <= 8; x++) if (s.searched[y][x]) done++;
-    return { done: done, total: 48 };
+    for (const [x, y] of layoutOf(s).interior) if (s.searched[y][x]) done++;
+    return { done: done, total: layoutOf(s).total };
   }
-  function searchDone(s) { return searchProgress(s).done === 48; }
+  function searchDone(s) { const p = searchProgress(s); return p.done === p.total; }
   function victimsInside(s) { return s.victims.filter(v => v.state === 'found' || v.state === 'carried').length; }
   function anyDown(s) { return s.crews.some(c => c.down); }
   function nearFire(s, x, y) {
-    for (const d of DIRS) {
-      const nx = x + d.dx, ny = y + d.dy;
-      if (!interior(nx, ny) || s.hazard[ny][nx] !== 2) continue;
-      const e = edgeAt(s, x, y, nx, ny);
+    for (const n of near(s, x, y)) {
+      const nx = n.x, ny = n.y;
+      if (!interior(s, nx, ny) || s.hazard[ny][nx] !== 2) continue;
+      const e = s.edges[n.key];
       if (e && e.kind !== 'wall' && !(e.kind === 'door' && !e.open)) return true;
     }
     return false;
@@ -192,14 +364,15 @@
     s.victims.forEach(x => { v[x.state]++; });
     return {
       fire: countHaz(s, 2), smoke: countHaz(s, 1), search: searchProgress(s),
-      damage: s.damage, damagePct: Math.min(100, Math.round(100 * s.damage / RULES.collapseAt)), victims: v,
+      damage: s.damage, damagePct: Math.min(100, Math.round(100 * s.damage / rulesFor(s).collapseAt)), victims: v,
     };
   }
 
   // ---------------------------------------------------------------- setup
-  function makeCrew(id, name, role, x, y) {
+  function makeCrew(s, id, name, role) {
+    const at = layoutOf(s).staging[id];
     return {
-      id: id, name: name, role: role, x: x, y: y, prev: null, ap: RULES.apPerTurn, air: RULES.airFull,
+      id: id, name: name, role: role, x: at[0], y: at[1], prev: null, ap: rulesFor(s).apPerTurn, air: rulesFor(s).airFull,
       lowAir: false, lowAirTurns: 0, worked: false, down: false, downWhy: null, downTurns: 0,
       carriedBy: null, carrying: null, lineFrom: null, out: false,
     };
@@ -209,10 +382,13 @@
     opts = opts || {};
     const seed = (opts.seed !== undefined && opts.seed !== null && opts.seed !== '' && !isNaN(+opts.seed))
       ? (+opts.seed >>> 0) : (Math.floor(Math.random() * 2147483647) >>> 0);
+    const layout = opts.layout || 'ranch';
+    if (!hasLayout(layout)) throw new Error('Unknown building: ' + layout);
+    const L = LAYOUTS[layout];
     const s = {
-      version: 2, seed: seed, rng: seed, turn: 0, over: null,
-      secondAlarm: { at: RULES.secondAlarmAt, arrived: null, handover: null },
-      hazard: grid(0), burn: grid(0), searched: grid(false),
+      version: SAVE_VERSION, layout: layout, setup: { origin: null, occupants: 'random' }, seed: seed, rng: seed, turn: 0, over: null,
+      secondAlarm: { at: L.allRules.secondAlarmAt, arrived: null, handover: null },
+      hazard: grid(L, 0), burn: grid(L, 0), searched: grid(L, false),
       victims: [], crews: [], rooms: {}, claims: {}, damage: 0, events: [], structWarned: false,
       stats: {
         firstWater: null, searchDone: null, found: 0, rescued: 0, lost: 0, maydays: 0, maydaysResolved: 0,
@@ -220,19 +396,19 @@
       },
     };
     s.edges = buildEdges(s);
-    Object.keys(ROOM_NAMES).forEach(code => { s.rooms[code] = { rollover: false, flashed: false, cooled: false }; });
+    Object.keys(L.rooms).forEach(code => { s.rooms[code] = { rollover: false, flashed: false, cooled: false }; });
 
     // Where the fire starts
-    const origins = ['K', 'A', 'B', 'C', 'D', 'G', 'L'];
-    const origin = (opts.origin && origins.indexOf(opts.origin) >= 0) ? opts.origin : pick(s, origins);
-    const start = pick(s, roomCells(origin));
+    if (opts.origin && L.origins.indexOf(opts.origin) >= 0) s.setup.origin = opts.origin;
+    const origin = s.setup.origin || pick(s, L.origins);
+    const start = pick(s, roomCells(s, origin));
     s.hazard[start[1]][start[0]] = 2;
     s.origin = origin;
 
-    // Occupants: bedrooms are the most likely places, but not the only ones.
+    // Occupants: the likely rooms (bedrooms) come up most often, but they aren't the only ones.
     let n;
     if (opts.occupants !== undefined && opts.occupants !== null && opts.occupants !== 'random' && opts.occupants !== '') {
-      n = Math.max(0, Math.min(4, Math.floor(+opts.occupants) || 0));
+      n = s.setup.occupants = Math.max(0, Math.min(4, Math.floor(+opts.occupants) || 0));
     } else {
       const r = rand(s);
       n = r < 0.15 ? 0 : r < 0.5 ? 1 : r < 0.8 ? 2 : 3;
@@ -242,27 +418,27 @@
     for (let i = 0; i < n; i++) {
       let cell, tries = 0;
       do {
-        const code = rand(s) < 0.6 ? pick(s, ['A', 'B', 'C']) : pick(s, ['L', 'K', 'H', 'D', 'T', 'U']);
-        cell = pick(s, roomCells(code));
+        const code = rand(s) < 0.6 ? pick(s, L.likely) : pick(s, L.others);
+        cell = pick(s, roomCells(s, code));
         tries++;
       } while (used[cell[0] + ',' + cell[1]] && tries < 50);
       used[cell[0] + ',' + cell[1]] = true;
-      s.victims.push({ id: 'V' + (i + 1), x: cell[0], y: cell[1], state: 'hidden', ten: RULES.victimTenability, by: null, lostAt: null, foundAt: null });
+      s.victims.push({ id: 'V' + (i + 1), x: cell[0], y: cell[1], state: 'hidden', ten: rulesFor(s).victimTenability, by: null, lostAt: null, foundAt: null });
     }
     // What dispatch says can be wrong. Search everything anyway.
     const rr = rand(s);
     s.reported = rr < 0.15 ? 'unknown' : rr < 0.75 ? String(n) : String(Math.max(0, n + (rand(s) < 0.5 ? -1 : 1)));
 
-    s.crews.push(makeCrew('E1', 'Engine 1', 'attack', 2, 0));
-    s.crews.push(makeCrew('L1', 'Ladder 1', 'search', 3, 0));
-    s.crews.push(makeCrew('E2', 'Engine 2', 'ric', 1, 0));
+    s.crews.push(makeCrew(s, 'E1', 'Engine 1', 'attack'));
+    s.crews.push(makeCrew(s, 'L1', 'Ladder 1', 'search'));
+    s.crews.push(makeCrew(s, 'E2', 'Engine 2', 'ric'));
 
-    for (let i = 0; i < RULES.preburn; i++) firePhase(s, true);
+    for (let i = 0; i < rulesFor(s).preburn; i++) firePhase(s, true);
     s.turn = 1;
-    const side = { L: 'A', K: 'A', A: 'A', B: 'B', C: 'B', D: 'D', G: 'C' }[origin];
-    log(s, 'dispatch', 'Structure fire, single-story ranch home, Pearl River County. Smoke showing, fire visible in the ' +
-      lname(ROOM_NAMES[origin]) + ' (Side ' + side + '). Occupants reported: ' + s.reported + '.');
-    log(s, 'dispatch', 'Engine 1 has the attack line, Ladder 1 has primary search, Engine 2 is the rapid intervention crew (RIC). Second alarm requested: Engine 3 due at minute ' + RULES.secondAlarmAt + '.');
+    const floor = L.floors[floorOf(s, start[0])];
+    log(s, 'dispatch', 'Structure fire, ' + L.about + ', Pearl River County. Smoke showing, fire visible in the ' +
+      lname(roomName(s, origin)) + (floor.say || '') + ' (Side ' + L.sides[origin] + '). Occupants reported: ' + s.reported + '.');
+    log(s, 'dispatch', 'Engine 1 has the attack line, Ladder 1 has primary search, Engine 2 is the rapid intervention crew (RIC). Second alarm requested: Engine 3 due at minute ' + rulesFor(s).secondAlarmAt + '.');
     return s;
   }
 
@@ -272,7 +448,7 @@
     c.down = true; c.downWhy = why; c.downTurns = 0; c.ap = 0;
     if (c.carrying) drop(s, c);
     s.stats.maydays++;
-    log(s, 'mayday', 'MAYDAY: ' + c.name + ' ' + why + ' in the ' + lname(ROOM_NAMES[room(c.x, c.y)] || 'yard') + '. RIC, go.');
+    log(s, 'mayday', 'MAYDAY: ' + c.name + ' ' + why + ' in the ' + lname(roomName(s, room(s, c.x, c.y)) || 'yard') + '. RIC, go.');
   }
 
   function firePhase(s, pre) {
@@ -284,36 +460,37 @@
       const e = s.edges[k];
       if (e.kind !== 'door' && e.kind !== 'window') continue;
       const [a, b] = parseKey(k);
-      const hot = (interior(a[0], a[1]) && hz[a[1]][a[0]] === 2) || (interior(b[0], b[1]) && hz[b[1]][b[0]] === 2);
+      const hot = (interior(s, a[0], a[1]) && hz[a[1]][a[0]] === 2) || (interior(s, b[0], b[1]) && hz[b[1]][b[0]] === 2);
       if (!hot) { e.fireTurns = 0; continue; }
       e.fireTurns++;
-      if (e.kind === 'door' && !e.open && e.fireTurns >= RULES.doorBurnThrough) {
+      if (e.kind === 'door' && !e.open && e.fireTurns >= rulesFor(s).doorBurnThrough) {
         e.open = true; e.burned = true; e.locked = false; s.stats.burnThrough++;
         log(s, 'fire', 'Fire burned through the ' + lname(e.name) + '.');
       }
-      if (e.kind === 'window' && !e.broken && e.fireTurns >= RULES.windowFails) {
+      if (e.kind === 'window' && !e.broken && e.fireTurns >= rulesFor(s).windowFails) {
         e.broken = true;
         log(s, 'fire', 'Heat failed the ' + lname(e.name) + '. The fire is getting more air.');
       }
     }
 
     // Growth. Only interior cells can burn, and smoke next to fire can ignite.
-    const vent = countVents(s);
-    const pIgnite = Math.min(0.45, 0.16 + 0.07 * vent);
-    for (let y = 1; y <= 6; y++) {
-      for (let x = 1; x <= 8; x++) {
-        const h = hz[y][x];
-        if (h === 0) continue;
-        if (h === 2) { s.burn[y][x]++; s.damage++; }
-        for (const d of DIRS) {
-          const nx = x + d.dx, ny = y + d.dy;
-          if (!interior(nx, ny) || !spreads(edgeAt(s, x, y, nx, ny))) continue;
-          if (h === 2) {
-            if (hz[ny][nx] === 0 && rand(s) < 0.6) next[ny][nx] = Math.max(next[ny][nx], 1);
-            else if (hz[ny][nx] === 1 && rand(s) < pIgnite) next[ny][nx] = 2;
-          } else if (hz[ny][nx] === 0 && rand(s) < 0.3) {
-            next[ny][nx] = Math.max(next[ny][nx], 1);
-          }
+    const R = rulesFor(s);
+    const pIgnite = Math.min(R.igniteMax, R.igniteBase + R.ignitePerVent * countVents(s));
+    for (const [x, y] of layoutOf(s).interior) {
+      const h = hz[y][x];
+      if (h === 0) continue;
+      if (h === 2) { s.burn[y][x]++; s.damage++; }
+      for (const n of near(s, x, y)) {
+        const nx = n.x, ny = n.y;
+        if (!interior(s, nx, ny) || !spreads(s.edges[n.key])) continue;
+        // Up a stairwell is fast, down is slow, and everything on one floor is the same.
+        const smoke = flat => (n.rise > 0 ? R.stairSmokeUp : n.rise < 0 ? R.stairSmokeDown : flat);
+        const ignite = n.rise > 0 ? pIgnite * R.stairIgniteUp : n.rise < 0 ? pIgnite * R.stairIgniteDown : pIgnite;
+        if (h === 2) {
+          if (hz[ny][nx] === 0 && rand(s) < smoke(R.smokeSpread)) next[ny][nx] = Math.max(next[ny][nx], 1);
+          else if (hz[ny][nx] === 1 && rand(s) < ignite) next[ny][nx] = 2;
+        } else if (hz[ny][nx] === 0 && rand(s) < smoke(R.smokeDrift)) {
+          next[ny][nx] = Math.max(next[ny][nx], 1);
         }
       }
     }
@@ -321,13 +498,13 @@
     // Crews whose cell is about to ignite
     if (!pre) {
       for (const c of s.crews) {
-        if (c.out || c.down || !interior(c.x, c.y)) continue;
+        if (c.out || c.down || !interior(s, c.x, c.y)) continue;
         if (next[c.y][c.x] !== 2 || hz[c.y][c.x] === 2) continue;
         if (c.role === 'attack' && c.lineFrom && !c.carrying) {
           next[c.y][c.x] = 1;
           log(s, 'fire', c.name + ' held the fire back with the line.');
         } else if (c.prev && canPass(edgeAt(s, c.x, c.y, c.prev.x, c.prev.y)) &&
-                   (!interior(c.prev.x, c.prev.y) || next[c.prev.y][c.prev.x] !== 2)) {
+                   (!interior(s, c.prev.x, c.prev.y) || next[c.prev.y][c.prev.x] !== 2)) {
           c.x = c.prev.x; c.y = c.prev.y; c.prev = null; s.stats.retreats++;
           log(s, 'fire', 'Heat drove ' + c.name + ' back.');
         } else {
@@ -337,8 +514,8 @@
     }
 
     // Flashover: a warning (rollover) first, then the whole room lights up.
-    for (const code of Object.keys(ROOM_NAMES)) {
-      const cells = roomCells(code);
+    for (const code of Object.keys(s.rooms)) {
+      const cells = roomCells(s, code);
       let fires = 0, maxBurn = 0;
       cells.forEach(([x, y]) => { if (next[y][x] === 2) fires++; maxBurn = Math.max(maxBurn, s.burn[y][x]); });
       const st = s.rooms[code];
@@ -346,18 +523,18 @@
       if (!risky) { st.rollover = false; st.cooled = false; continue; }
       if (st.cooled) {
         // Water into the hot gas layer this turn: the rollover stops (gas cooling).
-        if (st.rollover && !pre) log(s, 'attack', 'Gas cooling in the ' + lname(ROOM_NAMES[code]) + ' stopped the rollover.');
+        if (st.rollover && !pre) log(s, 'attack', 'Gas cooling in the ' + lname(roomName(s, code)) + ' stopped the rollover.');
         st.rollover = false; st.cooled = false; continue;
       }
       if (!st.rollover) {
         st.rollover = true;
-        if (!pre) log(s, 'warn', 'Rollover seen in the ' + lname(ROOM_NAMES[code]) + '. Flashover is close.');
+        if (!pre) log(s, 'warn', 'Rollover seen in the ' + lname(roomName(s, code)) + '. Flashover is close.');
         continue;
       }
       cells.forEach(([x, y]) => { next[y][x] = 2; });
       st.rollover = false; st.flashed = true; s.stats.flashovers++;
-      log(s, 'fire', 'FLASHOVER in the ' + lname(ROOM_NAMES[code]) + '.');
-      if (!pre) s.crews.forEach(c => { if (!c.out && !c.down && room(c.x, c.y) === code) down(s, c, 'was caught in the flashover'); });
+      log(s, 'fire', 'FLASHOVER in the ' + lname(roomName(s, code)) + '.');
+      if (!pre) s.crews.forEach(c => { if (!c.out && !c.down && room(s, c.x, c.y) === code) down(s, c, 'was caught in the flashover'); });
     }
     s.hazard = next;
 
@@ -366,20 +543,20 @@
       if (v.state !== 'hidden' && v.state !== 'found' && v.state !== 'carried') continue;
       const carrier = v.state === 'carried' ? crewById(s, v.by) : null;
       const x = carrier ? carrier.x : v.x, y = carrier ? carrier.y : v.y;
-      if (!interior(x, y)) continue;
+      if (!interior(s, x, y)) continue;
       const h = next[y][x];
       if (h === 1) v.ten--;
       if (h === 2 || v.ten <= 0) {
         const wasHidden = v.state === 'hidden';
         if (carrier) { carrier.carrying = null; v.x = x; v.y = y; }
         v.state = 'lost'; v.lostAt = s.turn; v.lostHidden = wasHidden; s.stats.lost++;
-        if (!wasHidden) log(s, 'victim', 'A victim in the ' + lname(ROOM_NAMES[room(x, y)]) + ' did not survive.');
+        if (!wasHidden) log(s, 'victim', 'A victim in the ' + lname(roomName(s, room(s, x, y))) + ' did not survive.');
       }
     }
     // Downed crews in a burning cell lose time faster
-    if (!pre) s.crews.forEach(c => { if (c.down && interior(c.x, c.y) && next[c.y][c.x] === 2) c.downTurns++; });
+    if (!pre) s.crews.forEach(c => { if (c.down && interior(s, c.x, c.y) && next[c.y][c.x] === 2) c.downTurns++; });
 
-    if (!s.structWarned && s.damage >= RULES.collapseAt * 0.6) {
+    if (!s.structWarned && s.damage >= rulesFor(s).collapseAt * 0.6) {
       s.structWarned = true;
       if (!pre) log(s, 'warn', 'Structural warning: the roof is sagging. Plan to be out before it fails.');
     }
@@ -394,14 +571,14 @@
 
   function checkEnd(s) {
     if (s.over) return;
-    if (s.crews.some(c => c.down && c.downTurns > RULES.maydayLimit)) { end(s, 'lodd'); return; }
-    if (s.damage >= RULES.collapseAt) {
-      const inside = s.crews.filter(c => !c.out && interior(c.x, c.y)).length;
+    if (s.crews.some(c => c.down && c.downTurns > rulesFor(s).maydayLimit)) { end(s, 'lodd'); return; }
+    if (s.damage >= rulesFor(s).collapseAt) {
+      const inside = s.crews.filter(c => !c.out && interior(s, c.x, c.y)).length;
       end(s, 'collapse', inside ? '(' + inside + ' crew inside)' : '');
       return;
     }
     if (countHaz(s, 2) === 0 && searchDone(s) && victimsInside(s) === 0 && !anyDown(s)) { end(s, 'controlled'); return; }
-    if (s.turn > RULES.turnLimit) end(s, 'extended');
+    if (s.turn > rulesFor(s).turnLimit) end(s, 'extended');
   }
 
   function canDeclareAllClear(s) { return !s.over && searchDone(s) && victimsInside(s) === 0 && !anyDown(s); }
@@ -417,17 +594,17 @@
     for (const c of s.crews) {
       if (c.out) continue;
       if (c.down) { if (!c.carriedBy) c.downTurns++; continue; }
-      if (interior(c.x, c.y)) {
+      if (interior(s, c.x, c.y)) {
         c.air -= 1 + (c.worked ? 1 : 0);
         if (c.lowAir) c.lowAirTurns++;
-        if (!c.lowAir && c.air <= RULES.lowAir) {
+        if (!c.lowAir && c.air <= rulesFor(s).lowAir) {
           c.lowAir = true; s.stats.lowAir++;
-          log(s, 'air', c.name + ': low-air alarm (' + Math.max(0, c.air) + ' of ' + RULES.airFull + '). Time to get out.');
+          log(s, 'air', c.name + ': low-air alarm (' + Math.max(0, c.air) + ' of ' + rulesFor(s).airFull + '). Time to get out.');
         }
         if (c.air <= 0) { c.air = 0; down(s, c, 'ran out of air'); }
       }
       c.worked = false;
-      if (!c.down) c.ap = RULES.apPerTurn;
+      if (!c.down) c.ap = rulesFor(s).apPerTurn;
     }
     s.turn++;
     secondAlarm(s);
@@ -442,7 +619,7 @@
     if (!a || s.over) return;
     if (!a.arrived && s.turn >= a.at) {
       a.arrived = s.turn;
-      s.crews.push(makeCrew('E3', 'Engine 3', 'ric', 0, 0));
+      s.crews.push(makeCrew(s, 'E3', 'Engine 3', 'ric'));
       log(s, 'dispatch', 'Engine 3 (second alarm) is on scene and staging as the new RIC.');
     }
     if (a.arrived && !a.handover && !s.crews.some(c => c.down)) {
@@ -456,31 +633,37 @@
   }
 
   // ---------------------------------------------------------------- actions
+  // Shortest stretch of hose from the point of entry, counted in interior cells.
   function hoseLen(s, fromX, fromY, toX, toY) {
-    // shortest stretch of hose from the point of entry, counted in interior cells
-    const seen = {}, q = [[fromX, fromY, 0]];
+    const d = hoseMap(s, fromX, fromY, toX, toY)[toX + ',' + toY];
+    return d === undefined ? Infinity : d;
+  }
+  // The same for every cell the line can reach, by 'x,y'. Stops early at (toX, toY) if given.
+  function hoseMap(s, fromX, fromY, toX, toY) {
+    const seen = {}, len = {}, q = [[fromX, fromY, 0]];
     seen[fromX + ',' + fromY] = true;
     while (q.length) {
       const [x, y, d] = q.shift();
-      if (x === toX && y === toY) return d;
-      for (const dd of DIRS) {
-        const nx = x + dd.dx, ny = y + dd.dy;
-        if (!inBounds(nx, ny) || seen[nx + ',' + ny]) continue;
-        if (!canPass(edgeAt(s, x, y, nx, ny))) continue;
+      len[x + ',' + y] = d;
+      if (x === toX && y === toY) break;
+      for (const n of near(s, x, y)) {
+        const nx = n.x, ny = n.y;
+        if (seen[nx + ',' + ny]) continue;
+        if (!canPass(s.edges[n.key])) continue;
         seen[nx + ',' + ny] = true;
-        q.push([nx, ny, d + (interior(nx, ny) ? 1 : 0)]);
+        q.push([nx, ny, d + (interior(s, nx, ny) ? 1 : 0)]);
       }
     }
-    return Infinity;
+    return len;
   }
 
   function unsearchedNear(s, c) {
     const out = [];
-    const r = room(c.x, c.y);
+    const r = room(s, c.x, c.y);
     if (!r) return out;
-    for (const d of DIRS) {
-      const nx = c.x + d.dx, ny = c.y + d.dy;
-      if (room(nx, ny) !== r || s.searched[ny][nx] || s.hazard[ny][nx] === 2) continue;
+    for (const n of near(s, c.x, c.y)) {
+      const nx = n.x, ny = n.y;
+      if (room(s, nx, ny) !== r || s.searched[ny][nx] || s.hazard[ny][nx] === 2) continue;
       out.push([nx, ny]);
     }
     return out;
@@ -489,51 +672,50 @@
   function legalActions(s, id) {
     const c = crewById(s, id), out = [];
     if (!c || s.over || c.out || c.down) return out;
-    const inside = interior(c.x, c.y);
+    const inside = interior(s, c.x, c.y);
     const hands = !c.carrying;
-    for (const d of DIRS) {
-      const nx = c.x + d.dx, ny = c.y + d.dy;
-      if (!inBounds(nx, ny)) continue;
-      const e = edgeAt(s, c.x, c.y, nx, ny);
+    for (const n of near(s, c.x, c.y)) {
+      const nx = n.x, ny = n.y;
+      const e = s.edges[n.key];
       if (!e || e.kind === 'wall') continue;
       if (e.kind === 'door') {
         if (!e.open) {
           const forced = e.locked || e.heavy;
-          out.push({ type: 'door', dir: d.k, cost: forced ? 2 : 1, label: (e.locked ? 'Force the ' : 'Open the ') + lname(e.name) + ' (' + d.name + ')' });
+          out.push({ type: 'door', dir: n.k, cost: forced ? 2 : 1, label: (e.locked ? 'Force the ' : 'Open the ') + lname(e.name) + ' (' + n.name + ')' });
         } else if (!e.burned) {
-          out.push({ type: 'door', dir: d.k, cost: 1, label: 'Close the ' + lname(e.name) + ' (' + d.name + ')' });
+          out.push({ type: 'door', dir: n.k, cost: 1, label: 'Close the ' + lname(e.name) + ' (' + n.name + ')' });
         }
       }
-      if (canPass(e) && !(interior(nx, ny) && s.hazard[ny][nx] === 2)) {
-        const cost = 1 + (e.kind === 'window' ? 1 : 0) + (c.carrying ? 1 : 0);
-        const lineOk = !(c.role === 'attack' && c.lineFrom && interior(nx, ny) &&
-          hoseLen(s, c.lineFrom.x, c.lineFrom.y, nx, ny) > RULES.hoseReach);
+      if (canPass(e) && !(interior(s, nx, ny) && s.hazard[ny][nx] === 2)) {
+        const cost = (n.rise ? rulesFor(s).stairCost : 1) + (e.kind === 'window' ? 1 : 0) + (c.carrying ? 1 : 0);
+        const lineOk = !(c.role === 'attack' && c.lineFrom && interior(s, nx, ny) &&
+          hoseLen(s, c.lineFrom.x, c.lineFrom.y, nx, ny) > rulesFor(s).hoseReach);
         if (lineOk) {
-          out.push({ type: 'move', dir: d.k, cost: cost, label: e.kind === 'window' ? 'Go through the ' + lname(e.name) : 'Move ' + d.name });
+          out.push({ type: 'move', dir: n.k, cost: cost, label: e.kind === 'window' ? 'Go through the ' + lname(e.name) : 'Move ' + n.name });
         }
       }
-      if (c.role === 'attack' && hands && interior(nx, ny) && s.hazard[ny][nx] > 0 && canPass(e)) {
-        out.push({ type: 'water', dir: d.k, cost: 1, label: (s.hazard[ny][nx] === 2 ? 'Knock down fire ' : 'Clear smoke ') + d.name });
+      if (c.role === 'attack' && hands && interior(s, nx, ny) && s.hazard[ny][nx] > 0 && canPass(e)) {
+        out.push({ type: 'water', dir: n.k, cost: 1, label: (s.hazard[ny][nx] === 2 ? 'Knock down fire ' : 'Clear smoke ') + n.name });
       }
     }
     if (c.role === 'attack' && hands && inside && s.hazard[c.y][c.x] === 1) out.push({ type: 'water', dir: 'here', cost: 1, label: 'Clear smoke here' });
-    if (inside && unsearchedNear(s, c).length) out.push({ type: 'search', cost: 1, label: 'Search around you (' + lname(ROOM_NAMES[room(c.x, c.y)]) + ')' });
+    if (inside && unsearchedNear(s, c).length) out.push({ type: 'search', cost: 1, label: 'Search around you (' + lname(roomName(s, room(s, c.x, c.y))) + ')' });
     const v = s.victims.find(x => x.state === 'found' && x.x === c.x && x.y === c.y);
     if (v && hands) out.push({ type: 'lift', target: v.id, cost: 1, label: 'Pick up the victim' });
     const dn = s.crews.find(o => o !== c && o.down && !o.carriedBy && o.x === c.x && o.y === c.y);
     if (dn && hands) out.push({ type: 'package', target: dn.id, cost: 2, label: 'Package ' + dn.name + ' (mayday)' });
     if (c.carrying) out.push({ type: 'drop', cost: 0, label: 'Put down' });
-    if (!inside && c.air < RULES.airFull) out.push({ type: 'bottle', cost: 2, label: 'Change air bottle' });
+    if (!inside && c.air < rulesFor(s).airFull) out.push({ type: 'bottle', cost: 2, label: 'Change air bottle' });
     return out.filter(a => a.cost <= c.ap);
   }
 
   function markSearched(s, x, y, c) {
-    if (!interior(x, y) || s.searched[y][x]) return;
+    if (!interior(s, x, y) || s.searched[y][x]) return;
     s.searched[y][x] = true;
     for (const v of s.victims) {
       if (v.state === 'hidden' && v.x === x && v.y === y) {
         v.state = 'found'; v.foundAt = s.turn; s.stats.found++;
-        log(s, 'victim', c.name + ' found a victim in the ' + lname(ROOM_NAMES[room(x, y)]) + '.');
+        log(s, 'victim', c.name + ' found a victim in the ' + lname(roomName(s, room(s, x, y))) + '.');
       }
     }
     if (searchDone(s) && s.stats.searchDone === null) {
@@ -577,12 +759,11 @@
       (x.target || null) === (a.target || null));
     if (!legal) return false;
     c.ap -= legal.cost;
-    const d = DIR[a.dir];
+    const to = near(s, c.x, c.y).find(n => n.k === a.dir);
     if (a.type === 'move') {
-      const nx = c.x + d.dx, ny = c.y + d.dy;
-      const e = edgeAt(s, c.x, c.y, nx, ny);
+      const nx = to.x, ny = to.y, e = s.edges[to.key];
       if (e.kind === 'window' && !e.broken) { e.broken = true; log(s, 'vent', c.name + ' took the ' + lname(e.name) + '. It is now open to air.'); }
-      const wasIn = interior(c.x, c.y), nowIn = interior(nx, ny);
+      const wasIn = interior(s, c.x, c.y), nowIn = interior(s, nx, ny);
       if (c.role === 'attack' && !wasIn && nowIn && !c.lineFrom && !c.carrying) {
         c.lineFrom = { x: c.x, y: c.y };
         log(s, 'attack', c.name + ' stretched the line in through the ' + lname(e.name || 'opening') + '.');
@@ -597,12 +778,11 @@
       }
       if (nowIn) markSearched(s, nx, ny, c);
     } else if (a.type === 'door') {
-      const nx = c.x + d.dx, ny = c.y + d.dy;
-      const e = edgeAt(s, c.x, c.y, nx, ny);
+      const nx = to.x, ny = to.y, e = s.edges[to.key];
       if (e.open) {
         e.open = false;
-        const other = interior(nx, ny) && s.hazard[ny][nx] === 2;
-        const mine = interior(c.x, c.y) && s.hazard[c.y][c.x] === 2;
+        const other = interior(s, nx, ny) && s.hazard[ny][nx] === 2;
+        const mine = interior(s, c.x, c.y) && s.hazard[c.y][c.x] === 2;
         if (other || mine) { s.stats.doorControl++; log(s, 'door', c.name + ' closed the ' + lname(e.name) + ' on the fire (door control).'); }
       } else {
         if (e.locked) { e.locked = false; log(s, 'door', c.name + ' forced the ' + lname(e.name) + '.'); }
@@ -612,13 +792,13 @@
     } else if (a.type === 'water') {
       let tx = c.x, ty = c.y;
       if (a.dir !== 'here') {
-        tx = c.x + d.dx; ty = c.y + d.dy;
-        const e = edgeAt(s, c.x, c.y, tx, ty);
+        tx = to.x; ty = to.y;
+        const e = s.edges[to.key];
         if (e.kind === 'window' && !e.broken) e.broken = true;
       }
       const was = s.hazard[ty][tx];
       s.hazard[ty][tx] = was === 2 ? 1 : 0;
-      if (was === 2) s.rooms[room(tx, ty)].cooled = true;
+      if (was === 2) s.rooms[room(s, tx, ty)].cooled = true;
       c.worked = true;
       if (was === 2 && s.stats.firstWater === null) {
         s.stats.firstWater = s.turn;
@@ -637,7 +817,7 @@
     } else if (a.type === 'drop') {
       drop(s, c);
     } else if (a.type === 'bottle') {
-      c.air = RULES.airFull; c.lowAir = false; c.lowAirTurns = 0;
+      c.air = rulesFor(s).airFull; c.lowAir = false; c.lowAirTurns = 0;
       log(s, 'air', c.name + ' changed bottles.');
     }
     checkEnd(s);
@@ -670,10 +850,18 @@
   };
 
   // First step on the cheapest path to any cell where goal(x, y) is true.
-  function stepToward(s, c, goal) {
+  function stepToward(s, c, goal) { return findStep(s, c, goal, null); }
+  // The same for a crew that has to get away. findStep adds hose for every step, even back
+  // along the line, so Engine 1 at full stretch can look stuck when it isn't. If it finds
+  // nothing, look again using the real length of hose laid.
+  function escape(s, c, goal) {
+    const line = c.role === 'attack' && !c.carrying && !!c.lineFrom;
+    return findStep(s, c, goal, null) || (line ? findStep(s, c, goal, hoseMap(s, c.lineFrom.x, c.lineFrom.y)) : null);
+  }
+  function findStep(s, c, goal, laid) {
     const sk = c.x + ',' + c.y;
     const line = c.role === 'attack' && !c.carrying;
-    const dist = {}, first = {}, hose = {};
+    const dist = {}, first = {}, hose = {}, from = {};
     dist[sk] = 0;
     hose[sk] = line && c.lineFrom ? hoseLen(s, c.lineFrom.x, c.lineFrom.y, c.x, c.y) : 0;
     const heap = new Heap();
@@ -682,28 +870,32 @@
       const [d0, x, y] = heap.pop();
       const k = x + ',' + y;
       if (d0 > dist[k]) continue;
-      if (k !== sk && goal(x, y)) return { action: first[k], goal: { x: x, y: y }, cost: d0 };
-      for (const dd of DIRS) {
-        const nx = x + dd.dx, ny = y + dd.dy;
-        if (!inBounds(nx, ny)) continue;
-        const e = edgeAt(s, x, y, nx, ny);
+      if (k !== sk && goal(x, y)) {
+        const steps = [];   // cost of each step along the way, in order
+        for (let q = k; q !== sk; q = from[q]) steps.unshift(dist[q] - dist[from[q]]);
+        return { action: first[k], goal: { x: x, y: y }, cost: d0, steps: steps };
+      }
+      for (const n of near(s, x, y)) {
+        const nx = n.x, ny = n.y;
+        const e = s.edges[n.key];
         if (!e || e.kind === 'wall') continue;
-        if (interior(nx, ny) && s.hazard[ny][nx] === 2) continue;
-        let cost = 1, needOpen = false;
+        if (interior(s, nx, ny) && s.hazard[ny][nx] === 2) continue;
+        let cost = n.rise ? rulesFor(s).stairCost : 1, needOpen = false;
         if (e.kind === 'door' && !e.open) { cost += (e.locked || e.heavy) ? 2 : 1; needOpen = true; }
         if (e.kind === 'window') cost += 1;
         if (c.carrying) cost += 1;
-        if (!line && interior(nx, ny) && nearFire(s, nx, ny)) cost += 2;
-        if (!line && interior(nx, ny) && s.rooms[room(nx, ny)].rollover) cost += 8;
+        if (!line && interior(s, nx, ny) && nearFire(s, nx, ny)) cost += 2;
+        if (!line && interior(s, nx, ny) && s.rooms[room(s, nx, ny)].rollover) cost += 8;
         let h = 0;
         if (line) {
-          h = interior(nx, ny) ? (interior(x, y) ? hose[k] + 1 : 1) : 0;
-          if (h > RULES.hoseReach) continue;
+          h = interior(s, nx, ny) ? (interior(s, x, y) ? hose[k] + 1 : 1) : 0;
+          if (laid && laid[nx + ',' + ny] < h) h = laid[nx + ',' + ny];
+          if (h > rulesFor(s).hoseReach) continue;
         }
         const nk = nx + ',' + ny, nd = d0 + cost;
         if (dist[nk] === undefined || nd < dist[nk]) {
-          dist[nk] = nd; hose[nk] = h;
-          first[nk] = k === sk ? (needOpen ? { type: 'door', dir: dd.k } : { type: 'move', dir: dd.k }) : first[k];
+          dist[nk] = nd; hose[nk] = h; from[nk] = k;
+          first[nk] = k === sk ? (needOpen ? { type: 'door', dir: n.k } : { type: 'move', dir: n.k }) : first[k];
           heap.push([nd, nx, ny]);
         }
       }
@@ -711,23 +903,36 @@
     return null;
   }
 
-  const isOutside = (x, y) => !interior(x, y);
+  const isOutside = s => (x, y) => !interior(s, x, y);
+
+  // How many times the turn ends with the crew still inside, if it takes these steps in order.
+  function turnsInside(s, c, steps) {
+    let ap = c.ap, n = 0;
+    steps.forEach(cost => { if (cost > ap) { n++; ap = rulesFor(s).apPerTurn; } ap -= cost; });
+    return n;
+  }
+  // Is there enough air to carry someone out from here? Carrying uses 2 a turn.
+  function airToCarry(s, c) {
+    if (!interior(s, c.x, c.y)) return true;
+    const st = stepToward(s, Object.assign({}, c, { carrying: { kind: 'victim' } }), isOutside(s));
+    return !st || c.air > 2 * turnsInside(s, c, [1].concat(st.steps));
+  }
 
   function fireBehindDoor(s, c) {
-    for (const d of DIRS) {
-      const nx = c.x + d.dx, ny = c.y + d.dy;
-      if (!interior(nx, ny) || s.hazard[ny][nx] !== 2) continue;
-      const e = edgeAt(s, c.x, c.y, nx, ny);
-      if (e && e.kind === 'door' && !e.open) return { type: 'door', dir: d.k };
+    for (const n of near(s, c.x, c.y)) {
+      const nx = n.x, ny = n.y;
+      if (!interior(s, nx, ny) || s.hazard[ny][nx] !== 2) continue;
+      const e = s.edges[n.key];
+      if (e && e.kind === 'door' && !e.open) return { type: 'door', dir: n.k };
     }
     return null;
   }
   function canHitFireFrom(s, x, y) {
-    if (interior(x, y) && s.hazard[y][x] === 2) return false;
-    for (const d of DIRS) {
-      const nx = x + d.dx, ny = y + d.dy;
-      if (!interior(nx, ny) || s.hazard[ny][nx] !== 2) continue;
-      const e = edgeAt(s, x, y, nx, ny);
+    if (interior(s, x, y) && s.hazard[y][x] === 2) return false;
+    for (const n of near(s, x, y)) {
+      const nx = n.x, ny = n.y;
+      if (!interior(s, nx, ny) || s.hazard[ny][nx] !== 2) continue;
+      const e = s.edges[n.key];
       if (e && e.kind !== 'wall') return true;
     }
     return false;
@@ -736,8 +941,8 @@
     const acts = legalActions(s, c.id).filter(a => a.type === 'water');
     const level = a => {
       if (a.dir === 'here') return s.hazard[c.y][c.x];
-      const d = DIR[a.dir];
-      return s.hazard[c.y + d.dy][c.x + d.dx];
+      const n = near(s, c.x, c.y).find(q => q.k === a.dir);
+      return s.hazard[n.y][n.x];
     };
     let best = null;
     for (const a of acts) { const l = level(a); if (l >= minH && (!best || l > level(best))) best = a; }
@@ -746,67 +951,84 @@
   function waterInto(s, c, rooms) {
     return legalActions(s, c.id).find(a => {
       if (a.type !== 'water' || a.dir === 'here') return false;
-      const d = DIR[a.dir], x = c.x + d.dx, y = c.y + d.dy;
-      return s.hazard[y][x] === 2 && rooms.indexOf(room(x, y)) >= 0;
+      const n = near(s, c.x, c.y).find(q => q.k === a.dir);
+      return s.hazard[n.y][n.x] === 2 && rooms.indexOf(room(s, n.x, n.y)) >= 0;
     }) || null;
   }
   function canHitRoom(s, x, y, rooms) {
-    if (interior(x, y) && s.hazard[y][x] === 2) return false;
-    for (const d of DIRS) {
-      const nx = x + d.dx, ny = y + d.dy;
-      if (!interior(nx, ny) || s.hazard[ny][nx] !== 2 || rooms.indexOf(room(nx, ny)) < 0) continue;
-      const e = edgeAt(s, x, y, nx, ny);
+    if (interior(s, x, y) && s.hazard[y][x] === 2) return false;
+    for (const n of near(s, x, y)) {
+      const nx = n.x, ny = n.y;
+      if (!interior(s, nx, ny) || s.hazard[ny][nx] !== 2 || rooms.indexOf(room(s, nx, ny)) < 0) continue;
+      const e = s.edges[n.key];
       if (e && e.kind !== 'wall' && !(e.kind === 'door' && !e.open)) return true;
     }
     return false;
   }
+  // Rough distance ignoring walls. Between floors, count to the stairs and from the stairs.
+  function walk(s, ax, ay, bx, by) {
+    const flat = (x1, y1, x2, y2) => Math.abs(x1 - x2) + Math.abs(y1 - y2);
+    const fa = floorOf(s, ax), fb = floorOf(s, bx);
+    if (fa === fb) return flat(ax, ay, bx, by);
+    return Math.min(Infinity, ...layoutOf(s).stairs.map(([x1, y1, x2, y2]) => {
+      if (floorOf(s, x1) === fa && floorOf(s, x2) === fb) return flat(ax, ay, x1, y1) + 1 + flat(x2, y2, bx, by);
+      if (floorOf(s, x2) === fa && floorOf(s, x1) === fb) return flat(ax, ay, x2, y2) + 1 + flat(x1, y1, bx, by);
+      return Infinity;
+    }));
+  }
   function doorControl(s, c) {
     const attack = s.crews.find(o => o.role === 'attack' && !o.down && !o.out);
-    for (const d of DIRS) {
-      const nx = c.x + d.dx, ny = c.y + d.dy;
-      if (!interior(nx, ny) || s.hazard[ny][nx] !== 2) continue;
-      const e = edgeAt(s, c.x, c.y, nx, ny);
+    for (const n of near(s, c.x, c.y)) {
+      const nx = n.x, ny = n.y;
+      if (!interior(s, nx, ny) || s.hazard[ny][nx] !== 2) continue;
+      const e = s.edges[n.key];
       if (!e || e.kind !== 'door' || !e.open || e.burned) continue;
-      if (attack && Math.abs(attack.x - nx) + Math.abs(attack.y - ny) <= 2) continue;
-      return { type: 'door', dir: d.k };
+      if (attack && walk(s, attack.x, attack.y, nx, ny) <= 2) continue;
+      return { type: 'door', dir: n.k };
     }
     return null;
   }
 
   function choose(s, c, policy) {
     const coordinated = policy !== 'independent';
-    const inside = interior(c.x, c.y);
+    const inside = interior(s, c.x, c.y);
     const behave = (!coordinated && c.role === 'ric') ? 'search' : c.role;
 
-    if (c.carrying) { const st = stepToward(s, c, isOutside); return st ? st.action : null; }
-    if (inside && (c.lowAir || (coordinated && s.damage >= RULES.collapseAt * 0.85))) {
-      const st = stepToward(s, c, isOutside); return st ? st.action : null;
+    if (c.carrying) { const st = stepToward(s, c, isOutside(s)); return st ? st.action : null; }
+    if (inside && (c.lowAir || (coordinated && s.damage >= rulesFor(s).collapseAt * 0.85))) {
+      let st = stepToward(s, c, isOutside(s));
+      if (!st) {
+        st = escape(s, c, isOutside(s));
+        if (!st && behave === 'attack') return bestWater(s, c, 2);   // fire is in the way: put water on it
+        if (st && c.air > turnsInside(s, c, st.steps) + 1 && !s.rooms[room(s, c.x, c.y)].rollover) st = null;
+      }
+      return st ? st.action : null;
     }
-    if (!inside && c.air <= RULES.airFull * 0.6) return c.ap >= 2 ? { type: 'bottle' } : null;
+    if (!inside && c.air <= rulesFor(s).airFull * 0.6) return c.ap >= 2 ? { type: 'bottle' } : null;
     // Rollover comes first. The line crew cools it, from the doorway when it can;
     // everyone else gets out of that room.
-    const rolling = Object.keys(s.rooms).filter(k => s.rooms[k].rollover && roomCells(k).some(([x, y]) => s.hazard[y][x] === 2));
+    const rolling = Object.keys(s.rooms).filter(k => s.rooms[k].rollover && roomCells(s, k).some(([x, y]) => s.hazard[y][x] === 2));
     if (behave === 'attack' && !c.carrying && rolling.length) {
       const w = waterInto(s, c, rolling);
       if (w) return w;
       // Reach a spot that can hit the rollover room, staying out of it if possible.
       const hits = (x, y) => canHitRoom(s, x, y, rolling);
-      let st = stepToward(s, c, (x, y) => hits(x, y) && rolling.indexOf(room(x, y)) < 0);
+      let st = escape(s, c, (x, y) => hits(x, y) && rolling.indexOf(room(s, x, y)) < 0);
       if (!st || st.cost >= c.ap) {
-        const st2 = stepToward(s, c, hits);
+        const st2 = escape(s, c, hits);
         if (st2 && st2.cost < c.ap) st = st2;
       }
       if (st && st.cost < c.ap) return st.action;
       // Can't cool it this turn: don't finish the turn inside it.
-      if (inside && rolling.indexOf(room(c.x, c.y)) >= 0) {
-        const out = stepToward(s, c, (x, y) => rolling.indexOf(room(x, y)) < 0);
+      if (inside && rolling.indexOf(room(s, c.x, c.y)) >= 0) {
+        const out = escape(s, c, (x, y) => rolling.indexOf(room(s, x, y)) < 0);
         if (out) return out.action;
       }
-      if (st && !(rolling.indexOf(room(st.goal.x, st.goal.y)) >= 0)) return st.action;
+      if (st && !(rolling.indexOf(room(s, st.goal.x, st.goal.y)) >= 0)) return st.action;
     }
-    if (inside && s.rooms[room(c.x, c.y)].rollover) {
-      const here = room(c.x, c.y);
-      const st = stepToward(s, c, (x, y) => room(x, y) !== here);
+    if (inside && s.rooms[room(s, c.x, c.y)].rollover) {
+      const here = room(s, c.x, c.y);
+      const st = escape(s, c, (x, y) => room(s, x, y) !== here);
       if (st) return st.action;
     }
 
@@ -835,7 +1057,8 @@
     const found = s.victims.filter(v => v.state === 'found' && mine(v));
     if (found.length) {
       const here = found.find(v => v.x === c.x && v.y === c.y);
-      if (here) return { type: 'lift', target: here.id };
+      if (here && airToCarry(s, c)) return { type: 'lift', target: here.id };
+      if (here && inside) { const st = stepToward(s, c, isOutside(s)); if (st) return st.action; }
       const st = stepToward(s, c, (x, y) => found.some(v => v.x === x && v.y === y));
       if (st) {
         const v = found.find(q => q.x === st.goal.x && q.y === st.goal.y);
@@ -847,12 +1070,12 @@
     if (inside && unsearchedNear(s, c).length) return { type: 'search' };
 
     const roomOk = code => !coordinated || !s.claims[code] || s.claims[code] === c.id || !holds(s.claims[code]);
-    const unsearched = (x, y, strict) => interior(x, y) && !s.searched[y][x] && s.hazard[y][x] !== 2 && (!strict || roomOk(room(x, y)));
+    const unsearched = (x, y, strict) => interior(s, x, y) && !s.searched[y][x] && s.hazard[y][x] !== 2 && (!strict || roomOk(room(s, x, y)));
     let st = stepToward(s, c, (x, y) => unsearched(x, y, true));
     if (!st && coordinated) st = stepToward(s, c, (x, y) => unsearched(x, y, false));
     if (st) {
       if (coordinated) {
-        const code = room(st.goal.x, st.goal.y);
+        const code = room(s, st.goal.x, st.goal.y);
         Object.keys(s.claims).forEach(k => { if (s.claims[k] === c.id && k.length === 1) delete s.claims[k]; });
         s.claims[code] = c.id;
       }
@@ -885,10 +1108,10 @@
   // Play a whole incident with the Auto IC. Used by the model check and the tests.
   function autoPlay(s, policy) {
     let guard = 0;
-    while (!s.over && guard++ < RULES.turnLimit + 5) {
+    while (!s.over && guard++ < rulesFor(s).turnLimit + 5) {
       autoTurn(s, policy);
       if (!s.over && policy !== 'independent' && canDeclareAllClear(s) &&
-          (countHaz(s, 2) === 0 || s.damage >= RULES.collapseAt * 0.7)) declareAllClear(s);
+          (countHaz(s, 2) === 0 || s.damage >= rulesFor(s).collapseAt * 0.7)) declareAllClear(s);
       if (!s.over) endTurn(s);
     }
     return s;
@@ -896,11 +1119,11 @@
 
   function runBenchmark(opts) {
     opts = opts || {};
-    const games = opts.games || 100, policy = opts.policy || 'coordinated', seed0 = opts.seed || 1;
-    const r = { policy: policy, games: games, outcomes: {}, victims: 0, rescued: 0, lost: 0, maydays: 0, turns: 0, unfinished: 0 };
+    const games = opts.games || 100, policy = opts.policy || 'coordinated', layout = opts.layout || 'ranch', seed0 = opts.seed || 1;
+    const r = { layout: layout, policy: policy, games: games, outcomes: {}, victims: 0, rescued: 0, lost: 0, maydays: 0, turns: 0, unfinished: 0 };
     Object.keys(OUTCOMES).forEach(k => { r.outcomes[k] = 0; });
     for (let i = 0; i < games; i++) {
-      const s = autoPlay(newGame({ seed: seed0 + i }), policy);
+      const s = autoPlay(newGame({ seed: seed0 + i, layout: layout }), policy);
       if (!s.over) { r.unfinished++; continue; }
       r.outcomes[s.over.outcome]++;
       r.victims += s.victims.length; r.rescued += s.stats.rescued; r.lost += s.stats.lost;
@@ -910,13 +1133,21 @@
     return r;
   }
 
+  // Can this saved state be played by this version of the game?
+  function canResume(s) {
+    if (!s || s.version !== SAVE_VERSION || !hasLayout(s.layout) || !s.edges || !s.rooms || !Array.isArray(s.crews)) return false;
+    const L = LAYOUTS[s.layout];
+    return [s.hazard, s.burn, s.searched].every(g => Array.isArray(g) && g.length === L.H && g.every(row => row.length === L.W));
+  }
+
   // ---------------------------------------------------------------- after-action review
   function afterAction(s) {
     const st = s.stats, k = counts(s);
     const lines = [], lessons = [];
+    lines.push('Incident: ' + layoutOf(s).name + ', seed ' + s.seed + '.');
     lines.push('Outcome: ' + (s.over ? s.over.label : 'incident still running') + ', minute ' + s.turn + '.');
     lines.push('First water on the fire: ' + (st.firstWater ? 'minute ' + st.firstWater : 'never') + '.');
-    lines.push('Primary search: ' + (st.searchDone ? 'complete at minute ' + st.searchDone : k.search.done + ' of 48 areas checked') + '.');
+    lines.push('Primary search: ' + (st.searchDone ? 'complete at minute ' + st.searchDone : k.search.done + ' of ' + k.search.total + ' areas checked') + '.');
     lines.push('Occupants: ' + k.victims.total + ' inside (dispatch reported ' + s.reported + '). Rescued ' + k.victims.rescued +
       ', lost ' + k.victims.lost + (k.victims.hidden ? ', never found ' + k.victims.hidden : '') + '.');
     const a2 = s.secondAlarm || {};
@@ -937,12 +1168,13 @@
     }
     if (s.victims.some(v => v.lostHidden)) lessons.push({ topic: 'Search priorities', text: 'A victim was lost before anyone reached them. Search the most likely places first: bedrooms, then near exits and along hallways.' });
     if (s.victims.some(v => v.state === 'lost' && !v.lostHidden)) lessons.push({ topic: 'Removal', text: 'A victim was found but did not make it out. Shorten the path out: use the nearest door or window.' });
-    if (!lessons.length) lessons.push({ topic: 'Good operation', text: 'Early water, a complete search and everyone out. Try a harder incident: more occupants, or a fire in the garage.' });
+    if (!lessons.length) lessons.push({ topic: 'Good operation', text: 'Early water, a complete search and everyone out. Try a harder incident: more occupants, or ' + layoutOf(s).harder + '.' });
     return { lines: lines, lessons: lessons };
   }
 
   return {
-    W: W, H: H, RULES: RULES, LAYOUT: LAYOUT, ROOM_NAMES: ROOM_NAMES, OUTCOMES: OUTCOMES, DIRS: DIRS,
+    RULES: RULES, LAYOUTS: LAYOUTS, OUTCOMES: OUTCOMES, SAVE_VERSION: SAVE_VERSION, canResume: canResume,
+    layoutOf: layoutOf, rulesFor: rulesFor, floorOf: floorOf, near: near,
     interior: interior, room: room, edgeAt: edgeAt, ekey: ekey, parseKey: parseKey, canPass: canPass, spreads: spreads,
     newGame: newGame, legalActions: legalActions, act: act, endTurn: endTurn, firePhase: firePhase,
     autoTurn: autoTurn, autoPlay: autoPlay, runBenchmark: runBenchmark, declareAllClear: declareAllClear,

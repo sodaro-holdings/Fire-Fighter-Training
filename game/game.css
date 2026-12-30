@@ -69,11 +69,17 @@
 .ff-note { font-size:12px; color:var(--ff-muted); margin-top:12px; }
 .ff-note a { color:#ffb199; }
 
+.ff-field { display:inline-flex; align-items:center; gap:8px; }
+/* Shown only in a building with stairs */
+.ff-game:not(.has-stairs) .ff-only-stairs { display:none; }
+.ff-share { margin:4px 0; padding:6px 8px; background:#11151a; border:1px solid var(--ff-line); border-radius:8px; font-size:13px; overflow-wrap:anywhere; user-select:all; -webkit-user-select:all; }
+.ff-share + .ff-note { margin-top:6px; }
+
 /* ---- Phone pass: help, crew chooser, move pad, touch sizes ---- */
 .ff-tools { display:flex; gap:8px; margin-right:auto; }
 .ff-help-btn { min-width:36px; font-weight:700; }
 .ff-mapbox { position:relative; }
-#ff-map { aspect-ratio:5 / 4; }
+#ff-map { aspect-ratio:5 / 4; }                      /* until ui.js sets it for the building */
 .ff-act, .ff-btn, .ff-crew, .ff-pad-b { touch-action:manipulation; }
 .ff-act, .ff-btn, .ff-crew, .ff-row input, .ff-row select { scroll-margin-bottom:130px; }
 .ff-actions:focus { outline:none; }
@@ -87,7 +93,7 @@
 .ff-pad { display:none; position:sticky; bottom:0; z-index:10; gap:12px; justify-content:space-between; width:fit-content; margin:12px 0 0 auto; padding:8px; background:var(--ff-panel); border:1px solid #3a434f; border-radius:12px; box-shadow:0 -4px 16px rgba(0,0,0,.5); }
 .ff-pad.is-on { display:flex; }
 .ff-pad-keys { display:grid; grid-template-columns:repeat(3, 52px); grid-template-rows:repeat(2, 48px); gap:4px; }
-.ff-pad-n { grid-area:1 / 2; } .ff-pad-w { grid-area:2 / 1; } .ff-pad-s { grid-area:2 / 2; } .ff-pad-e { grid-area:2 / 3; }
+.ff-pad-u { grid-area:1 / 3; } .ff-pad-n { grid-area:1 / 2; } .ff-pad-w { grid-area:2 / 1; } .ff-pad-s { grid-area:2 / 2; } .ff-pad-e { grid-area:2 / 3; }
 .ff-pad-b { display:flex; flex-direction:column; align-items:center; justify-content:center; padding:0; background:#2d3642; color:var(--ff-text); border:1px solid #4a5666; border-radius:8px; font:inherit; font-size:18px; line-height:1.1; cursor:pointer; user-select:none; -webkit-user-select:none; }
 .ff-pad-b small { font-size:11px; font-weight:600; color:#ffd23c; }
 .ff-pad-b small:empty { display:none; }
@@ -147,10 +153,11 @@
 /* Phone held sideways: keep the map on screen and the pad to one row. */
 @media (max-height:500px) and (orientation:landscape) {
   .ff-grid { grid-template-columns:minmax(0, 1.2fr) minmax(250px, 1fr); }
-  .ff-mapbox { max-width:calc((100vh - 84px) * 1.25); margin:0 auto; }
+  .ff-mapbox { max-width:calc((100vh - 84px) * var(--ff-ratio, 1.25)); margin:0 auto; }
   .ff-pad { padding:4px; }
   .ff-pad-keys { grid-template-columns:repeat(4, 52px); grid-template-rows:44px; }
-  .ff-pad-w { grid-area:1 / 1; } .ff-pad-n { grid-area:1 / 2; } .ff-pad-s { grid-area:1 / 3; } .ff-pad-e { grid-area:1 / 4; }
+  .ff-pad-w { grid-area:1 / 1; } .ff-pad-n { grid-area:1 / 2; } .ff-pad-s { grid-area:1 / 3; } .ff-pad-e { grid-area:1 / 4; } .ff-pad-u { grid-area:1 / 5; }
+  .has-stairs .ff-pad-keys { grid-template-columns:repeat(5, 48px); }
   .ff-pad-side { grid-template-columns:auto 44px 110px; grid-template-rows:44px; }
   .ff-pad-side .primary { grid-column:auto; height:44px; }
 }
