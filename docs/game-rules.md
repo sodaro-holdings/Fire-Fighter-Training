@@ -7,24 +7,60 @@ Every rule the game uses, with its value and status. **Status** follows the
 - **Checking**: based on fire-service material, but someone still has to confirm it against the source text.
 - **Game assumption**: a number chosen to make the game playable. Tell us if it feels wrong.
 
-Values live in `RULES` at the top of [`game/engine.js`](../game/engine.js).
+Values live in `RULES` at the top of [`game/engine.js`](../game/engine.js). Buildings live in `LAYOUTS`
+below it; a building can override a value with its own `rules`.
 
 ## The incident
 
 | Rule | In the game | Status |
 |---|---|---|
-| Building | Single-story ranch home, 10 rooms, 48 areas (6 × 8 grid) with a yard around it. Side A is the street. | Game assumption |
+| Building | Ranch home (default), mobile home or two-story home. See [Buildings](#buildings). Side A is the street. | Game assumption |
 | Time | One turn is about one minute. Each crew has **4 actions** per turn. | Game assumption |
 | Pre-burn | The fire grows for 3 turns before the first crew arrives. | Game assumption |
-| Where it starts | Random: kitchen, living room, a bedroom, den or garage. | Game assumption |
+| Where it starts | Random. Ranch: kitchen, living room, a bedroom, den or garage. Mobile home: kitchen, living room, a bedroom or utility room. Two-story: kitchen, living, dining or family room, or a bedroom. | Game assumption |
 | Occupants | 0 to 3 at random (or pick 0 to 4). About 60% are placed in bedrooms. | Game assumption; local data welcome |
 | Dispatch count | Dispatch's occupant count is wrong or "unknown" about 40% of the time. Search everything anyway. | Game assumption |
+
+## Buildings
+
+Numbers on this page are for the ranch unless a row says otherwise.
+
+| Building | In the game | Status |
+|---|---|---|
+| Ranch home | Single story, 10 rooms, 48 areas (8 × 6). Four outside doors, four windows. | Game assumption |
+| Mobile home | Single-wide, 9 rooms, 70 areas (14 × 5). One hallway along the rear wall, bedrooms at both ends, both outside doors on Side A. Each bedroom has a window crews can use. | Game assumption; local floor plans welcome |
+| Two-story home | 12 rooms, 70 areas (two floors of 7 × 5) joined by one open stairwell. All four bedrooms are upstairs. | Game assumption |
+
+### Mobile home: values that differ
+
+| Rule | Mobile home | Ranch | Status |
+|---|---|---|---|
+| Fire fills a clear area next to it with smoke | 70% a turn | 60% | Game assumption |
+| Smoke drifts into a clear area next to it | 40% a turn | 30% | Game assumption |
+| Smoke next to fire ignites, before ventilation | 22% a turn | 16% | Game assumption |
+| Highest ignition chance | 55% a turn | 45% | Game assumption |
+| Closed door burns through | 3 turns | 5 turns | Game assumption |
+| Window fails | 2 turns | 3 turns | Game assumption |
+| Collapse | 130 damage | 150 damage | Game assumption |
+
+### Two-story home: stairs
+
+| Rule | In the game | Status |
+|---|---|---|
+| Climbing or coming down | **2 actions** a flight; 3 while carrying | Game assumption |
+| Smoke going up the stairs | 90% a turn, from smoke or fire at the bottom | Game assumption: the direction (heat and smoke rise) is ordinary fire behavior; the number is ours |
+| Smoke going down the stairs | 10% a turn | Game assumption |
+| Fire going up the stairs | Ignition chance × 1.5 | Game assumption |
+| Fire going down the stairs | Ignition chance × 0.5 | Game assumption |
+| Hose on the stairs | A flight uses 1 area of the 11-area reach | Game assumption |
+| Upstairs windows | They fail and let in air like any other window, but crews can't use them. | Game assumption. Ladder and window rescue from the second floor is a later item. |
+| Occupants | About 60% are placed in the four upstairs bedrooms | Game assumption |
 
 ## Fire and smoke
 
 | Rule | In the game | Status |
 |---|---|---|
-| Spread | Fire makes smoke next to it; smoke next to fire can ignite. Fire and smoke only pass through open doors, archways and broken windows. | Game assumption |
+| Spread | Fire fills a clear area next to it with smoke (60% a turn), and smoke drifts on (30% a turn); smoke next to fire can ignite. Fire and smoke only pass through open doors, archways and broken windows. | Game assumption |
 | Ventilation | Every opening to the outside raises the chance smoke ignites (16% base, +7% per opening, up to 45%). | Checking: UL FSRI ventilation research, the direction is right; numbers are ours |
 | Door control | A closed door holds fire and smoke back. After **5 turns** of fire against it, it burns through. | Checking: the principle is from UL FSRI door-control research; the time is a game assumption |
 | Windows | A window fails after **3 turns** of fire against it. Taking a window opens it to air. | Game assumption |
@@ -68,7 +104,23 @@ Values live in `RULES` at the top of [`game/engine.js`](../game/engine.js).
 | Coordinated (rooms and victims assigned, RIC held outside, handover to Engine 3) | 498 | 2 | 757 of 827 (92%) | 12.9 |
 | Independent (every crew searches on its own, no RIC held back) | 497 | 2 | 772 of 827 (93%) | 10.4 |
 
-No game ended unfinished or by the time limit. In all 500 coordinated games there was never a turn with crews inside and no RIC outside (outside of a running mayday).
+### Every building (seeds 1 to 500)
+
+`node tools/benchmark.js 500 --layout all`
+
+| Building | Strategy | Fire under control | All clear | Collapse | Firefighter lost | Occupants rescued | Maydays | Average minutes |
+|---|---|---|---|---|---|---|---|---|
+| Ranch home | Coordinated | 498 | 0 | 0 | 2 | 757 of 827 (92%) | 2 | 12.9 |
+| Ranch home | Independent | 497 | 0 | 1 | 2 | 772 of 827 (93%) | 2 | 10.4 |
+| Mobile home | Coordinated | 434 | 1 | 47 | 18 | 601 of 753 (80%) | 26 | 19.9 |
+| Mobile home | Independent | 411 | 0 | 68 | 21 | 658 of 753 (87%) | 34 | 16.2 |
+| Two-story home | Coordinated | 498 | 0 | 1 | 1 | 701 of 827 (85%) | 1 | 20.7 |
+| Two-story home | Independent | 497 | 0 | 0 | 3 | 747 of 827 (90%) | 4 | 16.7 |
+
+The mobile home is the hardest: fire spreads faster and one hallway serves the whole building. In the two-story home
+the fire usually comes under control, but reaching the bedrooms takes longer, so fewer occupants are rescued.
+
+No game ended unfinished or by the time limit. In all 500 coordinated games on each building there was never a turn with crews inside and no RIC outside (outside of a running mayday).
 
 ### How the Auto IC got here (same seeds 1 to 500, coordinated)
 
@@ -85,5 +137,5 @@ The independent strategy is still faster because it never holds a crew back. Tha
 ## Next steps
 
 1. Instructors check the "Checking" rows against the source text, and the results go in the feedback log.
-2. Add layouts from local building types: two-story, mobile home, strip commercial.
+2. Check the mobile home and two-story numbers with local crews, add ladder and window rescue from the second floor, then add a strip commercial unit.
 3. Add an AI incident commander seat over the same rules (`legalActions` and `act` in `engine.js`), plus a reviewer that only uses verified feedback-log entries.
